@@ -84,18 +84,70 @@ export const GEMINI_MODELS = [
     id: 'gemini-4-hydrogen',
     label: 'Gemini 4 Hydrogen (เร็วพิเศษ)',
     description: 'ประมวลผลรวดเร็ว ประหยัดโควตา เหมาะกับเอกสารยาว',
+    group: 'primary',
   },
   {
     id: 'gemini-4-neon',
     label: 'Gemini 4 Neon (สมดุล — แนะนำ)',
     description: 'สมดุลระหว่างความแม่นยำและความเร็วสำหรับงานตรวจพิสูจน์อักษร',
+    group: 'primary',
   },
   {
     id: 'gemini-4-carbon',
     label: 'Gemini 4 Carbon (ละเอียดสูงสุด)',
     description: 'วิเคราะห์ภาษาและสำนวนเชิงลึกสูงสุด เหมาะกับงานราชการ/วิจัยสำคัญ',
+    group: 'primary',
+  },
+  {
+    id: 'gemini-2.5-flash',
+    label: 'Gemini 2.5 Flash (สำรอง 1 — แม่นยำ/โควตาสูง)',
+    description: 'รองรับภาษาไทยดีเยี่ยมและมีโควตาใช้งานสูง',
+    group: 'fallback',
+  },
+  {
+    id: 'gemini-2.5-flash-lite',
+    label: 'Gemini 2.5 Flash-Lite (สำรอง 2 — เร็ว/ประหยัดโควตา)',
+    description: 'เหมาะกับแผนฟรีและเอกสารขนาดใหญ่',
+    group: 'fallback',
+  },
+  {
+    id: 'gemini-2.0-flash',
+    label: 'Gemini 2.0 Flash (สำรอง 3 — เสถียร)',
+    description: 'โมเดลสำรองที่เสถียรและประมวลผลไว',
+    group: 'fallback',
+  },
+  {
+    id: 'gemini-2.0-flash-lite',
+    label: 'Gemini 2.0 Flash-Lite (สำรอง 4 — ประหยัดสูงสุด)',
+    description: 'โมเดลสำรองลำดับสุดท้ายเพื่อความต่อเนื่องของงาน',
+    group: 'fallback',
   },
 ];
+
+export const FALLBACK_MODELS = [
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash',
+  'gemini-2.0-flash-lite',
+];
+
+/**
+ * Build an ordered, deduplicated failover chain starting with primaryModel
+ * followed by the 4 fallback models.
+ * @param {string} primaryModel
+ * @returns {string[]}
+ */
+export function buildModelChain(primaryModel) {
+  const chain = [];
+  const seen = new Set();
+  for (const m of [primaryModel, ...FALLBACK_MODELS]) {
+    if (m && !seen.has(m)) {
+      seen.add(m);
+      chain.push(m);
+    }
+  }
+  return chain;
+}
 
 export const THINKING_LEVELS = [
   { id: 'low', label: 'ต่ำ (Low) — เร็ว' },

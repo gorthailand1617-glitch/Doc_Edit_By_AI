@@ -1,3 +1,5 @@
+import { buildModelChain } from './presets.js';
+
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 
 const RESPONSE_SCHEMA = {
@@ -61,46 +63,28 @@ function parseJsonResponse(rawText) {
       original: item.original,
       replacement: item.replacement,
       category: VALID_CATEGORIES.has(item.category) ? item.category : 'spelling',
-      reason: typeof item.reason === 'string' && item.reason.trim() ? item.reason.trim() : 'ปรับปรุงความถูกต้องของภาษา',
+      reason:
+        typeof item.reason === 'string' && item.reason.trim()
+          ? item.reason.trim()
+          : 'ปรับปรุงความถูกต้องของภาษา',
       source: 'ai',
     }));
 }
 
-/**
- * Call Gemini API (v1beta) directly from browser with JSON Schema enforcement,
- * automatic thinkingConfig fallback on HTTP 400, and Exponential Backoff on 429/500/503.
- *
- * @param {object} params
- * @param {string} params.apiKey
- * @param {string} params.model
- * @param {string} [params.thinkingLevel]
- * @param {string} params.systemPrompt
- * @param {Array<{ id: string, text: string }>} params.paragraphs
- * @param {AbortSignal} [params.signal]
- * @returns {Promise<Array<{ id: string, original: string, replacement: string, category: string, reason: string, source: 'ai' }>>}
- */
-export async function proofreadBatchWithGemini({
+async function callSingleModel({
   apiKey,
-  model = 'gemini-4-neon',
-  thinkingLevel = 'medium',
+  model,
+  thinkingLevel,
   systemPrompt,
-  paragraphs,
+  userPrompt,
+  hasFallback,
   signal,
 }) {
-  if (!apiKey || !apiKey.trim()) {
-    throw new Error('กรุณากรอก Gemini API Key ก่อนเริ่มการตรวจสอบ');
-  }
-  if (!paragraphs || paragraphs.length === 0) {
-    return [];
-  }
-
   const endpoint = `${GEMINI_API_BASE}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
 
-  const userPayload = paragraphs.map((p) => ({ id: p.id, text: p.text }));
-  const userPrompt = `กรุณาตรวจพิสูจน์อักษรย่อหน้าต่อไปนี้ และส่งคืนเฉพาะรายการที่ต้องแก้ไขเป็น JSON Array:\n\n${JSON.stringify(userPayload, null, 2)}`;
-
   let includeThinking = Boolean(thinkingLevel);
-  const maxRetries = 4;
+  // If we have fallback models waiting, fail over quickly on 429/500/503 instead of stalling.
+  const maxRetries = hasFallback ? 1 : 3;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     if (signal?.aborted) {
@@ -149,30 +133,64 @@ export async function proofreadBatchWithGemini({
         await sleep(delayMs, signal);
         continue;
       }
-      throw new Error(`ไม่สามารถเชื่อมต่อ Gemini API ได้: ${networkErr.message}`);
+      const err = new Error(`ไม่สามารถเชื่อมต่อ Gemini API ได้: ${networkErr.message}`);
+      err.canFallback = true;
+      throw err;
     }
 
     // Automatic fallback: if API returns 400 while thinkingConfig was sent, strip it and retry immediately
     if (response.status === 400 && includeThinking) {
       includeThinking = false;
-      attempt -= 1; // Do not consume a retry slot for this fallback
+      attempt -= 1;
       continue;
     }
 
-    // Retryable status codes: 429, 500, 503
+    // Invalid API key -> do not fallback to other models
+    if (response.status === 401 || response.status === 403) {
+      let errMsg = `HTTP ${response.status}`;
+      try {
+        const errJson = await response.json();
+        errMsg = errJson?.error?.message || errMsg;
+      } catch {
+        // ignore
+      }
+      const err = new Error(`API Key ไม่ถูกต้องหรือไม่มีสิทธิ์เข้าถึง (${errMsg})`);
+      err.canFallback = false;
+      throw err;
+    }
+
+    // Model not found / unsupported -> fail over immediately to next model
+    if (response.status === 404) {
+      const err = new Error(`โมเดล ${model} ไม่พร้อมใช้งานสำหรับ API Key นี้ (HTTP 404)`);
+      err.canFallback = true;
+      err.fallbackReason = 'ไม่พร้อมใช้งาน (404)';
+      throw err;
+    }
+
+    // Quota exceeded / rate limited / server overloaded
     if ([429, 500, 503].includes(response.status)) {
-      if (attempt < maxRetries) {
+      const errText = await response.text().catch(() => '');
+      const isHardQuotaExhausted =
+        response.status === 429 &&
+        (/quota|billing|limit:\s*0|exceeded/i.test(errText) && hasFallback);
+
+      if (!isHardQuotaExhausted && attempt < maxRetries) {
         const retryAfterHeader = response.headers.get('Retry-After');
         const retryAfterSec = retryAfterHeader ? Number(retryAfterHeader) : NaN;
         const baseDelay = Number.isFinite(retryAfterSec)
-          ? retryAfterSec * 1000
+          ? Math.min(retryAfterSec * 1000, 8000)
           : 1500 * Math.pow(2, attempt);
-        const jitter = Math.floor(Math.random() * 500);
+        const jitter = Math.floor(Math.random() * 400);
         await sleep(baseDelay + jitter, signal);
         continue;
       }
-      const errText = await response.text().catch(() => '');
-      throw new Error(`Gemini API ตอบกลับสถานะ ${response.status} หลังลองซ้ำหลายครั้ง: ${errText.slice(0, 200)}`);
+
+      const err = new Error(
+        `โมเดล ${model} ตอบกลับสถานะ ${response.status}: ${errText.slice(0, 200)}`
+      );
+      err.canFallback = true;
+      err.fallbackReason = response.status === 429 ? 'โควตาเต็ม (429)' : `เซิร์ฟเวอร์ขัดข้อง (${response.status})`;
+      throw err;
     }
 
     if (!response.ok) {
@@ -181,12 +199,12 @@ export async function proofreadBatchWithGemini({
         const errJson = await response.json();
         errMsg = errJson?.error?.message || errMsg;
       } catch {
-        // ignore parse failure
+        // ignore
       }
-      if (response.status === 401 || response.status === 403) {
-        throw new Error(`API Key ไม่ถูกต้องหรือไม่มีสิทธิ์เข้าถึงโมเดล (${errMsg})`);
-      }
-      throw new Error(`Gemini API เกิดข้อผิดพลาด: ${errMsg}`);
+      const err = new Error(`Gemini API (${model}) เกิดข้อผิดพลาด: ${errMsg}`);
+      err.canFallback = response.status >= 500 || response.status === 400;
+      err.fallbackReason = `ข้อผิดพลาด (${response.status})`;
+      throw err;
     }
 
     const data = await response.json();
@@ -208,9 +226,104 @@ export async function proofreadBatchWithGemini({
         await sleep(delayMs, signal);
         continue;
       }
-      throw new Error(`ไม่สามารถแปลงผลลัพธ์ JSON จาก Gemini ได้: ${parseErr.message}`);
+      const err = new Error(`ไม่สามารถแปลงผลลัพธ์ JSON จาก ${model} ได้: ${parseErr.message}`);
+      err.canFallback = true;
+      err.fallbackReason = 'ผลลัพธ์ JSON ไม่สมบูรณ์';
+      throw err;
     }
   }
 
   return [];
+}
+
+/**
+ * Call Gemini API (v1beta) directly from browser with:
+ * - JSON Schema enforcement
+ * - Automatic thinkingConfig fallback on HTTP 400
+ * - Exponential Backoff on 429/500/503
+ * - Automatic sequential failover across 4 fallback models when quota is exceeded
+ *
+ * @param {object} params
+ * @param {string} params.apiKey
+ * @param {string} params.model
+ * @param {string} [params.thinkingLevel]
+ * @param {string} params.systemPrompt
+ * @param {Array<{ id: string, text: string }>} params.paragraphs
+ * @param {object} [params.failoverState] Shared mutable state across batches: { chain: string[], currentIndex: number }
+ * @param {function} [params.onModelSwitch] Callback ({ fromModel, toModel, reason })
+ * @param {AbortSignal} [params.signal]
+ * @returns {Promise<{ results: Array, usedModel: string }>}
+ */
+export async function proofreadBatchWithGemini({
+  apiKey,
+  model = 'gemini-4-neon',
+  thinkingLevel = 'medium',
+  systemPrompt,
+  paragraphs,
+  failoverState,
+  onModelSwitch,
+  signal,
+}) {
+  if (!apiKey || !apiKey.trim()) {
+    throw new Error('กรุณากรอก Gemini API Key ก่อนเริ่มการตรวจสอบ');
+  }
+  if (!paragraphs || paragraphs.length === 0) {
+    return { results: [], usedModel: model };
+  }
+
+  const state = failoverState || {
+    chain: buildModelChain(model),
+    currentIndex: 0,
+  };
+
+  const userPayload = paragraphs.map((p) => ({ id: p.id, text: p.text }));
+  const userPrompt = `กรุณาตรวจพิสูจน์อักษรย่อหน้าต่อไปนี้ และส่งคืนเฉพาะรายการที่ต้องแก้ไขเป็น JSON Array:\n\n${JSON.stringify(userPayload, null, 2)}`;
+
+  let lastError = null;
+
+  while (state.currentIndex < state.chain.length) {
+    const idx = state.currentIndex;
+    const currentModel = state.chain[idx];
+    const hasFallback = idx + 1 < state.chain.length;
+
+    try {
+      const results = await callSingleModel({
+        apiKey,
+        model: currentModel,
+        thinkingLevel,
+        systemPrompt,
+        userPrompt,
+        hasFallback,
+        signal,
+      });
+      return { results, usedModel: currentModel };
+    } catch (err) {
+      if (err.name === 'AbortError') throw err;
+      lastError = err;
+
+      if (!err.canFallback || !hasFallback) {
+        throw err;
+      }
+
+      // Advance shared failover index so concurrent/subsequent batches switch immediately
+      if (state.currentIndex === idx) {
+        state.currentIndex = idx + 1;
+        const nextModel = state.chain[state.currentIndex];
+        if (typeof onModelSwitch === 'function') {
+          onModelSwitch({
+            fromModel: currentModel,
+            toModel: nextModel,
+            reason: err.fallbackReason || 'โควตาหมด/ไม่พร้อมใช้งาน',
+          });
+        }
+      }
+    }
+  }
+
+  throw (
+    lastError ||
+    new Error(
+      `โมเดลหลักและโมเดลสำรองทั้ง ${state.chain.length} ตัวไม่สามารถใช้งานได้ (โควตาเต็มทั้งหมด) กรุณาตรวจสอบโควตาใน Google AI Studio`
+    )
+  );
 }

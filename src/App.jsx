@@ -18,6 +18,7 @@ import {
   MessageSquareText,
   Moon,
   Play,
+  RefreshCw,
   Settings2,
   ShieldCheck,
   Sparkles,
@@ -29,10 +30,12 @@ import {
 } from 'lucide-react';
 import {
   CATEGORIES,
+  FALLBACK_MODELS,
   GEMINI_MODELS,
   PRESETS,
   THINKING_LEVELS,
   TONE_STYLES,
+  buildModelChain,
   parseGlossary,
 } from './core/presets.js';
 import { analyzeDocx, exportDocx } from './core/docxEngine.js';
@@ -490,19 +493,51 @@ export default function App() {
                 <div>
                   <label className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
                     <Cpu className="h-3.5 w-3.5 text-indigo-500" />
-                    โมเดล Gemini
+                    โมเดลหลัก (Gemini)
                   </label>
                   <select
                     value={settings.model}
                     onChange={(e) => updateSetting('model', e.target.value)}
                     className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                   >
-                    {GEMINI_MODELS.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.label}
-                      </option>
-                    ))}
+                    <optgroup label="โมเดลหลัก (Gemini 4)">
+                      {GEMINI_MODELS.filter((m) => m.group === 'primary').map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="โมเดลสำรอง (โควตาสูง / แผนฟรี)">
+                      {GEMINI_MODELS.filter((m) => m.group === 'fallback').map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </optgroup>
                   </select>
+
+                  {/* Auto-Fallback Chain Info */}
+                  <div className="mt-2 rounded-xl border border-indigo-100 bg-indigo-50/60 p-2.5 dark:border-indigo-900/50 dark:bg-indigo-950/30">
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-indigo-800 dark:text-indigo-300">
+                      <RefreshCw className="h-3 w-3 shrink-0" />
+                      ระบบสลับโมเดลสำรองอัตโนมัติ ({FALLBACK_MODELS.length} โมเดล)
+                    </div>
+                    <p className="mt-0.5 text-[10px] leading-relaxed text-indigo-700/90 dark:text-indigo-300/80">
+                      หากโมเดลหลักโควตาหมด (429) จะสลับตามลำดับอัตโนมัติ:
+                    </p>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                      {buildModelChain(settings.model)
+                        .slice(1)
+                        .map((fallbackId, idx) => (
+                          <span
+                            key={fallbackId}
+                            className="inline-flex items-center rounded-md bg-white/90 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 ring-1 ring-indigo-200/80 dark:bg-slate-800 dark:text-slate-200 dark:ring-indigo-800/60"
+                          >
+                            {idx + 1}. {fallbackId}
+                          </span>
+                        ))}
+                    </div>
+                  </div>
                 </div>
 
                 <div>
@@ -743,6 +778,25 @@ export default function App() {
                     สร้างและดาวน์โหลดไฟล์ .docx
                   </button>
                 </div>
+
+                {/* Fallback Switch Notice */}
+                {analysisResult.fallbackEvents?.length > 0 && (
+                  <div className="flex items-start gap-2.5 border-b border-amber-200/80 bg-amber-50/80 px-5 py-3 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
+                    <RefreshCw className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                    <div className="space-y-0.5 leading-relaxed">
+                      <p className="font-semibold">
+                        ระบบสลับไปใช้โมเดลสำรองอัตโนมัติเพื่อความต่อเนื่องของงาน
+                      </p>
+                      <p className="text-[11px] opacity-90">
+                        {analysisResult.fallbackEvents
+                          .map((ev) => `${ev.fromModel} (${ev.reason}) → ${ev.toModel}`)
+                          .join(' • ')}
+                        {analysisResult.usedModels?.length > 0 &&
+                          ` | โมเดลที่ประมวลผลสำเร็จ: ${analysisResult.usedModels.join(', ')}`}
+                      </p>
+                    </div>
+                  </div>
+                )}
 
                 {/* Filter Bar & Bulk Actions */}
                 {suggestions.length > 0 && (

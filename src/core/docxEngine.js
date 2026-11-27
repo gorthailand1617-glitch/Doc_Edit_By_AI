@@ -1,5 +1,5 @@
 import JSZip from 'jszip';
-import { CATEGORIES, buildSystemPrompt, parseGlossary } from './presets.js';
+import { CATEGORIES, buildModelChain, buildSystemPrompt, parseGlossary } from './presets.js';
 import { runRuleEngine } from './rules.js';
 import { proofreadBatchWithGemini } from './gemini.js';
 
@@ -189,6 +189,13 @@ export async function analyzeDocx(input, options) {
   const systemPrompt = buildSystemPrompt(preset, glossaryList, toneStyle);
   const aiSuggestions = [];
 
+  const failoverState = {
+    chain: buildModelChain(model),
+    currentIndex: 0,
+  };
+  const fallbackEvents = [];
+  const usedModels = new Set();
+
   emitProgress(
     18,
     `กำลังส่งตรวจผ่าน ${model} (ทั้งหมด ${batches.length} ชุด)...`,
@@ -206,22 +213,34 @@ export async function analyzeDocx(input, options) {
       const batchIndex = nextBatchIdx++;
       const batch = batches[batchIndex];
 
-      const batchResults = await proofreadBatchWithGemini({
+      const { results: batchResults, usedModel } = await proofreadBatchWithGemini({
         apiKey,
         model,
         thinkingLevel,
         systemPrompt,
         paragraphs: batch,
+        failoverState,
+        onModelSwitch: ({ fromModel, toModel, reason }) => {
+          fallbackEvents.push({ fromModel, toModel, reason });
+          const percent = 18 + (completedBatches / batches.length) * 76;
+          emitProgress(
+            percent,
+            `สลับไปใช้โมเดลสำรอง ${toModel} อัตโนมัติ`,
+            `${fromModel} ${reason} → ใช้ ${toModel} แทน`
+          );
+        },
         signal,
       });
 
+      usedModels.add(usedModel);
       aiSuggestions.push(...batchResults);
       completedBatches += 1;
 
       const percent = 18 + (completedBatches / batches.length) * 76;
+      const activeModel = failoverState.chain[failoverState.currentIndex] || usedModel;
       emitProgress(
         percent,
-        `กำลังตรวจสอบเอกสารด้วย AI...`,
+        `กำลังตรวจสอบเอกสารด้วย ${activeModel}...`,
         `เสร็จแล้ว ${completedBatches} / ${batches.length} ชุด`
       );
     }
@@ -280,6 +299,8 @@ export async function analyzeDocx(input, options) {
     arrayBuffer,
     totalParagraphs: paragraphs.length,
     totalBatches: batches.length,
+    usedModels: Array.from(usedModels),
+    fallbackEvents,
     suggestions: merged,
   };
 }
