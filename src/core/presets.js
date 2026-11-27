@@ -4,40 +4,40 @@ export const CATEGORIES = {
     label: 'สะกด/พิมพ์ผิด',
     wordHighlight: 'yellow',
     badgeClass:
-      'bg-rose-100 text-rose-800 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800/60',
-    dotClass: 'bg-rose-500',
+      'bg-[#FFE5EC] text-[#B83B66] border-[#FFC7D8] dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800/60',
+    dotClass: 'bg-[#FF7AA2]',
   },
   grammar: {
     key: 'grammar',
     label: 'ไวยากรณ์',
     wordHighlight: 'cyan',
     badgeClass:
-      'bg-sky-100 text-sky-800 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800/60',
-    dotClass: 'bg-sky-500',
+      'bg-[#E0F2FF] text-[#286BA8] border-[#BEE2FF] dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800/60',
+    dotClass: 'bg-[#64B0F6]',
   },
   register: {
     key: 'register',
     label: 'ระดับภาษา',
     wordHighlight: 'green',
     badgeClass:
-      'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/60',
-    dotClass: 'bg-emerald-500',
+      'bg-[#E0F8EC] text-[#227C55] border-[#BBEED5] dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/60',
+    dotClass: 'bg-[#4CC990]',
   },
   idiom: {
     key: 'idiom',
     label: 'สำนวน/การใช้คำ',
     wordHighlight: 'magenta',
     badgeClass:
-      'bg-purple-100 text-purple-800 border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800/60',
-    dotClass: 'bg-purple-500',
+      'bg-[#F0E6FF] text-[#6B46C1] border-[#DCC8FF] dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800/60',
+    dotClass: 'bg-[#9F7AEA]',
   },
   format: {
     key: 'format',
     label: 'รูปแบบ/วรรคตอน',
     wordHighlight: 'lightGray',
     badgeClass:
-      'bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800/60',
-    dotClass: 'bg-amber-500',
+      'bg-[#FFF2D6] text-[#A46818] border-[#FFE0A3] dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800/60',
+    dotClass: 'bg-[#F5B74F]',
   },
 };
 

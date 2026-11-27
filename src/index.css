@@ -7,3 +7,73 @@
     font-family: "IBM Plex Sans Thai", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   }
 }
+
+/* Pastel Candy Claymorphism Theme */
+.candy-bg {
+  background: linear-gradient(145deg, #ede5ff 0%, #f8f2ff 45%, #fff5f0 100%);
+}
+.dark .candy-bg {
+  background: linear-gradient(145deg, #171226 0%, #1e1733 50%, #24192e 100%);
+}
+
+.candy-card {
+  background: #fffcf9;
+  border: 1.5px solid rgba(255, 255, 255, 0.9);
+  box-shadow:
+    0 14px 32px -10px rgba(145, 114, 224, 0.2),
+    0 4px 10px -2px rgba(145, 114, 224, 0.08),
+    inset 0 2px 0 rgba(255, 255, 255, 0.95);
+}
+.dark .candy-card {
+  background: #231c38;
+  border: 1.5px solid rgba(183, 156, 255, 0.14);
+  box-shadow:
+    0 16px 34px -12px rgba(8, 5, 18, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.candy-banner {
+  background: linear-gradient(135deg, #d7c7ff 0%, #e7dcff 52%, #ffdbe9 100%);
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  box-shadow:
+    0 10px 24px -8px rgba(145, 114, 224, 0.28),
+    inset 0 2px 0 rgba(255, 255, 255, 0.85);
+}
+.dark .candy-banner {
+  background: linear-gradient(135deg, #3a2b66 0%, #463275 55%, #55315c 100%);
+  border: 1.5px solid rgba(215, 199, 255, 0.18);
+  box-shadow:
+    0 12px 26px -10px rgba(8, 5, 18, 0.6),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+.candy-btn-primary {
+  background: linear-gradient(180deg, #a78bfa 0%, #8b66ec 100%);
+  box-shadow:
+    0 8px 18px -6px rgba(139, 102, 236, 0.55),
+    inset 0 2px 0 rgba(255, 255, 255, 0.35),
+    inset 0 -2px 0 rgba(95, 62, 189, 0.35);
+}
+.candy-btn-primary:hover:not(:disabled) {
+  background: linear-gradient(180deg, #b39aff 0%, #7d56e5 100%);
+  transform: translateY(-1px);
+}
+
+.candy-btn-mint {
+  background: linear-gradient(180deg, #5fd4a0 0%, #39b580 100%);
+  box-shadow:
+    0 8px 18px -6px rgba(57, 181, 128, 0.5),
+    inset 0 2px 0 rgba(255, 255, 255, 0.35),
+    inset 0 -2px 0 rgba(25, 122, 81, 0.3);
+}
+.candy-btn-mint:hover:not(:disabled) {
+  background: linear-gradient(180deg, #6ee0ad 0%, #2ea673 100%);
+  transform: translateY(-1px);
+}
+
+.candy-btn-pink {
+  background: linear-gradient(180deg, #ffa3bd 0%, #f4779c 100%);
+  box-shadow:
+    0 8px 16px -6px rgba(244, 119, 156, 0.5),
+    inset 0 2px 0 rgba(255, 255, 255, 0.35);
+}
