@@ -4,40 +4,40 @@ export const CATEGORIES = {
     label: 'สะกด/พิมพ์ผิด',
     wordHighlight: 'yellow',
     badgeClass:
-      'bg-[#FFE5EC] text-[#B83B66] border-[#FFC7D8] dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800/60',
-    dotClass: 'bg-[#FF7AA2]',
+      'bg-[#FBF0EC] text-[#9A4236] border-[#EBCBC2] dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800/60',
+    dotClass: 'bg-[#C45E4E]',
   },
   grammar: {
     key: 'grammar',
     label: 'ไวยากรณ์',
     wordHighlight: 'cyan',
     badgeClass:
-      'bg-[#E0F2FF] text-[#286BA8] border-[#BEE2FF] dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800/60',
-    dotClass: 'bg-[#64B0F6]',
+      'bg-[#EEF4F1] text-[#2C5846] border-[#C9DDD3] dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/60',
+    dotClass: 'bg-[#3D725C]',
   },
   register: {
     key: 'register',
     label: 'ระดับภาษา',
     wordHighlight: 'green',
     badgeClass:
-      'bg-[#E0F8EC] text-[#227C55] border-[#BBEED5] dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/60',
-    dotClass: 'bg-[#4CC990]',
+      'bg-[#F9F3E3] text-[#8B6725] border-[#E6D3A3] dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800/60',
+    dotClass: 'bg-[#C49844]',
   },
   idiom: {
     key: 'idiom',
     label: 'สำนวน/การใช้คำ',
     wordHighlight: 'magenta',
     badgeClass:
-      'bg-[#F0E6FF] text-[#6B46C1] border-[#DCC8FF] dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800/60',
-    dotClass: 'bg-[#9F7AEA]',
+      'bg-[#F3EFE8] text-[#5C4C38] border-[#DCD0BE] dark:bg-stone-900/70 dark:text-stone-300 dark:border-stone-700',
+    dotClass: 'bg-[#8A7355]',
   },
   format: {
     key: 'format',
     label: 'รูปแบบ/วรรคตอน',
     wordHighlight: 'lightGray',
     badgeClass:
-      'bg-[#FFF2D6] text-[#A46818] border-[#FFE0A3] dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800/60',
-    dotClass: 'bg-[#F5B74F]',
+      'bg-[#EDF2F4] text-[#355A6B] border-[#C6D8E0] dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800/60',
+    dotClass: 'bg-[#528296]',
   },
 };
 

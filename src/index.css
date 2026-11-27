@@ -8,72 +8,82 @@
   }
 }
 
-/* Pastel Candy Claymorphism Theme */
-.candy-bg {
-  background: linear-gradient(145deg, #ede5ff 0%, #f8f2ff 45%, #fff5f0 100%);
-}
-.dark .candy-bg {
-  background: linear-gradient(145deg, #171226 0%, #1e1733 50%, #24192e 100%);
+.font-serif-thai {
+  font-family: "Noto Serif Thai", "IBM Plex Sans Thai", Georgia, serif;
 }
 
-.candy-card {
-  background: #fffcf9;
-  border: 1.5px solid rgba(255, 255, 255, 0.9);
-  box-shadow:
-    0 14px 32px -10px rgba(145, 114, 224, 0.2),
-    0 4px 10px -2px rgba(145, 114, 224, 0.08),
-    inset 0 2px 0 rgba(255, 255, 255, 0.95);
+/* Serene Botanical Cream, Deep Forest Sage & Soft Champagne Gold Theme */
+.noor-bg {
+  background: linear-gradient(160deg, #f8f4ec 0%, #f2ebe0 50%, #ebe1cf 100%);
 }
-.dark .candy-card {
-  background: #231c38;
-  border: 1.5px solid rgba(183, 156, 255, 0.14);
-  box-shadow:
-    0 16px 34px -12px rgba(8, 5, 18, 0.65),
-    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+.dark .noor-bg {
+  background: linear-gradient(160deg, #101815 0%, #16211c 55%, #1c2822 100%);
 }
 
-.candy-banner {
-  background: linear-gradient(135deg, #d7c7ff 0%, #e7dcff 52%, #ffdbe9 100%);
-  border: 1.5px solid rgba(255, 255, 255, 0.85);
+.noor-card {
+  background: #fffdf8;
+  border: 1px solid #e6dac4;
   box-shadow:
-    0 10px 24px -8px rgba(145, 114, 224, 0.28),
-    inset 0 2px 0 rgba(255, 255, 255, 0.85);
+    0 12px 30px -12px rgba(42, 68, 55, 0.11),
+    0 2px 6px -1px rgba(185, 152, 92, 0.08);
 }
-.dark .candy-banner {
-  background: linear-gradient(135deg, #3a2b66 0%, #463275 55%, #55315c 100%);
-  border: 1.5px solid rgba(215, 199, 255, 0.18);
-  box-shadow:
-    0 12px 26px -10px rgba(8, 5, 18, 0.6),
-    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+.dark .noor-card {
+  background: #1a2621;
+  border: 1px solid rgba(212, 179, 114, 0.16);
+  box-shadow: 0 16px 34px -14px rgba(5, 10, 8, 0.65);
 }
 
-.candy-btn-primary {
-  background: linear-gradient(180deg, #a78bfa 0%, #8b66ec 100%);
+.noor-hero {
+  background: linear-gradient(135deg, #254134 0%, #345746 58%, #416854 100%);
+  border: 1px solid rgba(222, 191, 130, 0.35);
   box-shadow:
-    0 8px 18px -6px rgba(139, 102, 236, 0.55),
-    inset 0 2px 0 rgba(255, 255, 255, 0.35),
-    inset 0 -2px 0 rgba(95, 62, 189, 0.35);
+    0 16px 32px -12px rgba(31, 56, 44, 0.42),
+    inset 0 1px 0 rgba(255, 248, 232, 0.14);
 }
-.candy-btn-primary:hover:not(:disabled) {
-  background: linear-gradient(180deg, #b39aff 0%, #7d56e5 100%);
+.dark .noor-hero {
+  background: linear-gradient(135deg, #1b3228 0%, #264336 60%, #2f5242 100%);
+  border: 1px solid rgba(222, 191, 130, 0.25);
+}
+
+.noor-btn-primary {
+  background: linear-gradient(180deg, #3e6451 0%, #2c4c3d 100%);
+  color: #fcf9f2;
+  box-shadow:
+    0 8px 18px -6px rgba(38, 68, 54, 0.45),
+    inset 0 1px 0 rgba(255, 250, 238, 0.22);
+}
+.noor-btn-primary:hover:not(:disabled) {
+  background: linear-gradient(180deg, #47715c 0%, #325746 100%);
   transform: translateY(-1px);
 }
 
-.candy-btn-mint {
-  background: linear-gradient(180deg, #5fd4a0 0%, #39b580 100%);
-  box-shadow:
-    0 8px 18px -6px rgba(57, 181, 128, 0.5),
-    inset 0 2px 0 rgba(255, 255, 255, 0.35),
-    inset 0 -2px 0 rgba(25, 122, 81, 0.3);
+.noor-btn-secondary {
+  background: #faf5ea;
+  color: #2b473a;
+  border: 1px solid #dfd0b4;
+  box-shadow: 0 4px 10px -4px rgba(138, 112, 65, 0.15);
 }
-.candy-btn-mint:hover:not(:disabled) {
-  background: linear-gradient(180deg, #6ee0ad 0%, #2ea673 100%);
-  transform: translateY(-1px);
+.noor-btn-secondary:hover:not(:disabled) {
+  background: #f4ecdc;
+  border-color: #cdb68c;
+}
+.dark .noor-btn-secondary {
+  background: #23332c;
+  color: #f2ead9;
+  border: 1px solid rgba(212, 179, 114, 0.22);
+}
+.dark .noor-btn-secondary:hover:not(:disabled) {
+  background: #2b3e35;
 }
 
-.candy-btn-pink {
-  background: linear-gradient(180deg, #ffa3bd 0%, #f4779c 100%);
+.noor-btn-gold {
+  background: linear-gradient(180deg, #d7b16a 0%, #bc9247 100%);
+  color: #1f2e26;
   box-shadow:
-    0 8px 16px -6px rgba(244, 119, 156, 0.5),
-    inset 0 2px 0 rgba(255, 255, 255, 0.35);
+    0 8px 18px -6px rgba(188, 146, 71, 0.45),
+    inset 0 1px 0 rgba(255, 252, 240, 0.4);
+}
+.noor-btn-gold:hover:not(:disabled) {
+  background: linear-gradient(180deg, #e0bd7b 0%, #c79c50 100%);
+  transform: translateY(-1px);
 }

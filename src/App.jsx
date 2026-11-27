@@ -136,21 +136,21 @@ function GDocLogo({ className = 'h-11 w-11' }) {
     >
       <defs>
         <linearGradient id="gdocBg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#B89DFF" />
-          <stop offset="55%" stopColor="#9370EE" />
-          <stop offset="100%" stopColor="#FF92B9" />
+          <stop offset="0%" stopColor="#3E6553" />
+          <stop offset="55%" stopColor="#2B4B3C" />
+          <stop offset="100%" stopColor="#1E362B" />
         </linearGradient>
         <linearGradient id="gdocPage" x1="16" y1="10" x2="48" y2="54" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#FFFFFF" />
-          <stop offset="100%" stopColor="#F6EFFF" />
+          <stop offset="0%" stopColor="#FFFDF8" />
+          <stop offset="100%" stopColor="#F3EAD8" />
         </linearGradient>
         <linearGradient id="gdocFold" x1="36" y1="10" x2="48" y2="22" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#FFD4E6" />
-          <stop offset="100%" stopColor="#E4D2FF" />
+          <stop offset="0%" stopColor="#E8C988" />
+          <stop offset="100%" stopColor="#C69C53" />
         </linearGradient>
       </defs>
       <rect x="2" y="2" width="60" height="60" rx="18" fill="url(#gdocBg)" />
-      <rect x="3" y="3" width="58" height="58" rx="17" stroke="white" strokeOpacity="0.5" strokeWidth="2" />
+      <rect x="3" y="3" width="58" height="58" rx="17" stroke="#DFC080" strokeOpacity="0.5" strokeWidth="1.75" />
       <path
         d="M16 14C16 11.7909 17.7909 10 20 10H36L48 22V50C48 52.2091 46.2091 54 44 54H20C17.7909 54 16 52.2091 16 50V14Z"
         fill="url(#gdocPage)"
@@ -158,10 +158,10 @@ function GDocLogo({ className = 'h-11 w-11' }) {
       <path d="M36 10L48 22H40C37.7909 22 36 20.2091 36 18V10Z" fill="url(#gdocFold)" />
       <path
         d="M37.5 34.5H31.5V38.5H35.1C34.4 40.9 32.3 42.3 29.7 42.3C26.1 42.3 23.7 39.7 23.7 36C23.7 32.3 26.2 29.7 29.7 29.7C31.7 29.7 33.3 30.5 34.4 31.8L37.4 28.9C35.6 26.8 32.9 25.5 29.6 25.5C23.7 25.5 19.3 29.9 19.3 36C19.3 42.1 23.6 46.5 29.6 46.5C35.5 46.5 39.3 42.3 39.3 36.4C39.3 35.6 39.2 35 39.1 34.5H37.5Z"
-        fill="#7A57DE"
+        fill="#2A4A3B"
       />
-      <circle cx="24" cy="18" r="2.2" fill="#FF8EB6" />
-      <rect x="28.5" y="16.5" width="5.5" height="3" rx="1.5" fill="#D5C2FF" />
+      <circle cx="24" cy="18" r="2.2" fill="#C9A057" />
+      <rect x="28.5" y="16.5" width="5.5" height="3" rx="1.5" fill="#DFCAA0" />
     </svg>
   );
 }
@@ -364,25 +364,25 @@ export default function App() {
   };
 
   return (
-    <div className="candy-bg min-h-screen flex flex-col text-[#3A2E5C] dark:text-[#F4EEFF] transition-colors duration-200">
+    <div className="noor-bg min-h-screen flex flex-col text-[#24382F] dark:text-[#F4EFE4] transition-colors duration-200">
       {/* Header */}
-      <header className="sticky top-0 z-30 border-b border-white/70 bg-[#FFFCF9]/80 backdrop-blur-md dark:border-purple-900/40 dark:bg-[#1E1733]/85">
+      <header className="sticky top-0 z-30 border-b border-[#E5D9C3]/90 bg-[#FCF9F2]/85 backdrop-blur-md dark:border-[#D4B372]/15 dark:bg-[#131D19]/90">
         <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6 lg:px-8">
           <div className="flex items-center gap-3">
-            <div className="shrink-0 drop-shadow-[0_6px_12px_rgba(147,112,238,0.35)]">
+            <div className="shrink-0 drop-shadow-[0_6px_14px_rgba(37,65,52,0.28)]">
               <GDocLogo className="h-11 w-11" />
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-base font-bold tracking-tight text-[#3A2E5C] dark:text-white sm:text-lg">
+                <h1 className="font-serif-thai text-base font-bold tracking-tight text-[#223B2F] dark:text-[#FAF5EA] sm:text-lg">
                   Thai Docx Proofreader Pro
                 </h1>
-                <span className="inline-flex items-center gap-1 rounded-full bg-[#E0F8EC] px-2.5 py-0.5 text-[11px] font-semibold text-[#227C55] ring-1 ring-[#BBEED5] dark:bg-emerald-950/70 dark:text-emerald-300 dark:ring-emerald-800/50">
+                <span className="inline-flex items-center gap-1 rounded-full border border-[#D7C49E] bg-[#F7F0DF] px-2.5 py-0.5 text-[11px] font-semibold text-[#7A5B22] dark:border-[#C9A45C]/30 dark:bg-[#2A251B] dark:text-[#E5C687]">
                   <ShieldCheck className="h-3 w-3" />
                   Zero-Server
                 </span>
               </div>
-              <p className="text-xs text-[#7B6D9E] dark:text-purple-300/75">
+              <p className="text-xs text-[#6B766C] dark:text-[#A9B5AC]">
                 ตรวจและแก้ไขเอกสารภาษาไทย .docx อัตโนมัติในเบราว์เซอร์ 100%
               </p>
             </div>
@@ -391,7 +391,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setDarkMode((d) => !d)}
-            className="inline-flex h-10 w-10 items-center justify-center rounded-2xl border border-white/90 bg-[#F5EEFF] text-[#7D5DE0] shadow-[0_6px_14px_-4px_rgba(139,102,236,0.3)] hover:bg-[#ECE1FF] dark:border-purple-800/60 dark:bg-[#2C2345] dark:text-amber-300 dark:hover:bg-[#372C57] transition-all"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#E2D4BA] bg-[#FAF5EA] text-[#2F5241] shadow-sm hover:bg-[#F2E9D6] dark:border-[#D4B372]/25 dark:bg-[#22322B] dark:text-[#E8C988] dark:hover:bg-[#2A3E35] transition-all"
             title={darkMode ? 'เปลี่ยนเป็นโหมดสว่าง' : 'เปลี่ยนเป็นโหมดมืด'}
             aria-label="Toggle Dark Mode"
           >
@@ -405,12 +405,12 @@ export default function App() {
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Left Column: Settings Panel */}
           <aside className="lg:col-span-4 xl:col-span-4">
-            <div className="candy-card sticky top-20 space-y-5 rounded-[28px] p-5">
-              <div className="flex items-center gap-2.5 border-b border-[#EFE6FF] pb-3 dark:border-purple-900/50">
-                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-[#B59BFF] to-[#8C68EB] text-white shadow-sm">
+            <div className="noor-card sticky top-20 space-y-5 rounded-[26px] p-5">
+              <div className="flex items-center gap-2.5 border-b border-[#EDE3D0] pb-3 dark:border-[#D4B372]/15">
+                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-[#3D6351] to-[#274437] text-[#F5E6C4] shadow-sm">
                   <Settings2 className="h-4 w-4" />
                 </span>
-                <h2 className="text-sm font-bold text-[#3A2E5C] dark:text-white">
+                <h2 className="font-serif-thai text-sm font-bold text-[#223B2F] dark:text-[#FAF5EA]">
                   ตั้งค่าการตรวจสอบ
                 </h2>
               </div>
@@ -596,21 +596,21 @@ export default function App() {
                         onClick={() => updateSetting('preset', preset.key)}
                         className={`rounded-2xl border p-3 text-left transition-all ${
                           active
-                            ? 'border-[#B69BFF] bg-[#F3ECFF] shadow-[0_6px_14px_-6px_rgba(139,102,236,0.35)] ring-1 ring-[#B69BFF]/40 dark:border-purple-500 dark:bg-purple-950/50'
-                            : 'border-[#F0E8FF] bg-white hover:border-[#D9C7FF] hover:bg-[#FBF8FF] dark:border-purple-900/40 dark:bg-[#2B2242]/70 dark:hover:border-purple-700'
+                            ? 'border-[#C9A663] bg-[#F6EFE0] shadow-sm ring-1 ring-[#C9A663]/35 dark:border-[#C9A663]/60 dark:bg-[#24362D]'
+                            : 'border-[#EBE1CE] bg-[#FFFDFA] hover:border-[#D5C39F] hover:bg-[#FAF5EB] dark:border-[#D4B372]/15 dark:bg-[#1F2D27] dark:hover:border-[#D4B372]/35'
                         }`}
                       >
                         <div className="flex items-center justify-between">
-                          <span className="text-xs font-bold text-[#3A2E5C] dark:text-white">
+                          <span className="text-xs font-bold text-[#223B2F] dark:text-[#FAF5EA]">
                             {preset.name}
                           </span>
                           {active && (
-                            <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#8B66EC] text-white">
+                            <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#2E5040] text-[#F5E6C4]">
                               <Check className="h-2.5 w-2.5" />
                             </span>
                           )}
                         </div>
-                        <p className="mt-0.5 text-[11px] leading-snug text-[#7B6D9E] dark:text-purple-300/75">
+                        <p className="mt-0.5 text-[11px] leading-snug text-[#687368] dark:text-[#A9B5AC]">
                           {preset.description}
                         </p>
                       </button>
@@ -633,10 +633,10 @@ export default function App() {
                         key={tone.key}
                         type="button"
                         onClick={() => updateSetting('toneStyle', tone.key)}
-                        className={`rounded-2xl border px-2 py-2 text-center text-xs font-semibold transition-all ${
+                        className={`rounded-full border px-2 py-2 text-center text-xs font-semibold transition-all ${
                           active
-                            ? 'candy-btn-primary border-transparent text-white'
-                            : 'border-[#EFE6FF] bg-[#FAF7FF] text-[#5B4B85] hover:bg-[#F2EAFF] dark:border-purple-900/50 dark:bg-[#2B2242] dark:text-purple-200 dark:hover:bg-[#352A52]'
+                            ? 'noor-btn-primary border-transparent'
+                            : 'noor-btn-secondary'
                         }`}
                       >
                         {tone.shortLabel}
@@ -659,10 +659,10 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => updateSetting('mode', 'trackChanges')}
-                    className={`rounded-2xl border px-3 py-2 text-center text-xs font-semibold transition-all ${
+                    className={`rounded-full border px-3 py-2 text-center text-xs font-semibold transition-all ${
                       settings.mode === 'trackChanges'
-                        ? 'candy-btn-primary border-transparent text-white'
-                        : 'border-[#EFE6FF] bg-[#FAF7FF] text-[#5B4B85] hover:bg-[#F2EAFF] dark:border-purple-900/50 dark:bg-[#2B2242] dark:text-purple-200 dark:hover:bg-[#352A52]'
+                        ? 'noor-btn-primary border-transparent'
+                        : 'noor-btn-secondary'
                     }`}
                   >
                     Track Changes
@@ -670,10 +670,10 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => updateSetting('mode', 'highlight')}
-                    className={`rounded-2xl border px-3 py-2 text-center text-xs font-semibold transition-all ${
+                    className={`rounded-full border px-3 py-2 text-center text-xs font-semibold transition-all ${
                       settings.mode === 'highlight'
-                        ? 'candy-btn-primary border-transparent text-white'
-                        : 'border-[#EFE6FF] bg-[#FAF7FF] text-[#5B4B85] hover:bg-[#F2EAFF] dark:border-purple-900/50 dark:bg-[#2B2242] dark:text-purple-200 dark:hover:bg-[#352A52]'
+                        ? 'noor-btn-primary border-transparent'
+                        : 'noor-btn-secondary'
                     }`}
                   >
                     Highlight สี
@@ -791,7 +791,7 @@ export default function App() {
                   aria-checked={settings.enableRuleEngine}
                   onClick={() => updateSetting('enableRuleEngine', !settings.enableRuleEngine)}
                   className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ${
-                    settings.enableRuleEngine ? 'bg-indigo-600' : 'bg-slate-300 dark:bg-slate-700'
+                    settings.enableRuleEngine ? 'bg-[#345746]' : 'bg-[#D7CCB8] dark:bg-slate-700'
                   }`}
                 >
                   <span
@@ -827,27 +827,30 @@ export default function App() {
 
           {/* Right Column: Upload, Progress & Interactive Review Panel */}
           <section className="space-y-6 lg:col-span-8 xl:col-span-8">
-            {/* Candy Hero Welcome Banner */}
-            <div className="candy-banner relative overflow-hidden rounded-[28px] p-5 sm:p-6">
+            {/* Serene Deep Forest Sage & Gold Hero Card */}
+            <div className="noor-hero relative overflow-hidden rounded-[26px] p-5 sm:p-6">
               <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-center gap-4">
-                  <div className="shrink-0 drop-shadow-[0_8px_16px_rgba(139,102,236,0.38)]">
+                  <div className="shrink-0 drop-shadow-[0_8px_18px_rgba(12,26,20,0.45)]">
                     <GDocLogo className="h-14 w-14" />
                   </div>
                   <div>
-                    <h2 className="text-base font-bold text-[#352659] dark:text-white sm:text-lg">
-                      พร้อมตรวจพิสูจน์อักษรภาษาไทยแล้ว!
+                    <p className="text-[11px] font-medium tracking-wide text-[#E6CA8E] uppercase">
+                      Thai Proofreading Companion
+                    </p>
+                    <h2 className="font-serif-thai mt-0.5 text-base font-bold text-[#FCF9F2] sm:text-lg">
+                      ตรวจพิสูจน์อักษรภาษาไทยอย่างประณีต
                     </h2>
-                    <p className="mt-0.5 text-xs leading-relaxed text-[#5C4A8A] dark:text-purple-200/85">
+                    <p className="mt-1 text-xs leading-relaxed text-[#DCE5DE]">
                       อัปโหลดไฟล์ .docx เพื่อตรวจสะกดคำ ไวยากรณ์ ระดับภาษา และสำนวน พร้อมส่งออก Track Changes หรือ Highlight สีครบในคลิกเดียว
                     </p>
                   </div>
                 </div>
                 <div className="flex shrink-0 flex-wrap gap-1.5">
-                  <span className="rounded-full bg-white/80 px-3 py-1 text-[11px] font-semibold text-[#6E4FD6] shadow-sm dark:bg-purple-950/60 dark:text-purple-200">
+                  <span className="rounded-full border border-[#E5C687]/40 bg-[#FCF9F2]/95 px-3 py-1 text-[11px] font-semibold text-[#254134] shadow-sm">
                     {PRESETS[settings.preset]?.name}
                   </span>
-                  <span className="rounded-full bg-[#FFE5EC]/90 px-3 py-1 text-[11px] font-semibold text-[#B83B66] shadow-sm dark:bg-rose-950/60 dark:text-rose-200">
+                  <span className="rounded-full border border-[#E5C687]/45 bg-[#20392D]/80 px-3 py-1 text-[11px] font-semibold text-[#F1D8A1]">
                     {(TONE_STYLES[settings.toneStyle] || TONE_STYLES.human).shortLabel}
                   </span>
                 </div>
@@ -855,7 +858,7 @@ export default function App() {
             </div>
 
             {/* Upload Card */}
-            <div className="candy-card rounded-[28px] p-5 sm:p-6">
+            <div className="noor-card rounded-[26px] p-5 sm:p-6">
               <div
                 onDragOver={(e) => {
                   e.preventDefault();
@@ -866,8 +869,8 @@ export default function App() {
                 onClick={() => !isAnalyzing && fileInputRef.current?.click()}
                 className={`group relative flex cursor-pointer flex-col items-center justify-center rounded-3xl border-2 border-dashed px-6 py-8 text-center transition-all ${
                   isDragging
-                    ? 'border-[#9B7CF2] bg-[#F2EAFF] dark:bg-purple-950/40'
-                    : 'border-[#DACBFF] bg-[#FAF7FF]/80 hover:border-[#A88BFF] hover:bg-[#F4EDFF]/70 dark:border-purple-800/60 dark:bg-[#2A2140]/50 dark:hover:border-purple-500/70'
+                    ? 'border-[#3A5F4D] bg-[#F3ECE0] dark:bg-[#23352D]'
+                    : 'border-[#D9C7A3] bg-[#FAF6EC]/85 hover:border-[#3A5F4D] hover:bg-[#F5EFE2] dark:border-[#D4B372]/30 dark:bg-[#1F2D27]/70 dark:hover:border-[#D4B372]/60'
                 } ${isAnalyzing ? 'pointer-events-none opacity-60' : ''}`}
               >
                 <input
@@ -881,25 +884,25 @@ export default function App() {
                   className="hidden"
                 />
 
-                <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-[#EFE4FF] to-[#FFE2EE] text-[#845EE8] shadow-[0_6px_14px_-4px_rgba(147,112,238,0.3)] transition-transform group-hover:scale-105 dark:from-purple-900/80 dark:to-pink-900/60 dark:text-purple-300">
+                <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl border border-[#DFCCA6] bg-gradient-to-br from-[#FBF6EA] to-[#EFE4CC] text-[#2F5241] shadow-sm transition-transform group-hover:scale-105 dark:border-[#D4B372]/30 dark:from-[#263A31] dark:to-[#1D2D26] dark:text-[#E5C687]">
                   <Upload className="h-6 w-6" />
                 </div>
 
                 {selectedFile ? (
                   <div className="space-y-1">
-                    <p className="text-sm font-bold text-[#3A2E5C] dark:text-white break-all">
+                    <p className="text-sm font-bold text-[#223B2F] dark:text-[#FAF5EA] break-all">
                       {selectedFile.name}
                     </p>
-                    <p className="text-xs text-[#7B6D9E] dark:text-purple-300/75">
+                    <p className="text-xs text-[#6B766C] dark:text-[#A9B5AC]">
                       ขนาด {formatFileSize(selectedFile.size)} • คลิกหรือลากไฟล์ใหม่มาวางเพื่อเปลี่ยนไฟล์
                     </p>
                   </div>
                 ) : (
                   <div className="space-y-1">
-                    <p className="text-sm font-bold text-[#3A2E5C] dark:text-purple-100">
+                    <p className="font-serif-thai text-sm font-bold text-[#223B2F] dark:text-[#FAF5EA]">
                       ลากไฟล์ .docx มาวางที่นี่ หรือคลิกเพื่อเลือกไฟล์
                     </p>
-                    <p className="text-xs text-[#7B6D9E] dark:text-purple-300/75">
+                    <p className="text-xs text-[#6B766C] dark:text-[#A9B5AC]">
                       ประมวลผลไฟล์บนเครื่องของคุณ 100% คงฟอร์แมตตัวหนา ตัวเอียง ฟอนต์ และตารางเดิมครบถ้วน
                     </p>
                   </div>
@@ -908,15 +911,15 @@ export default function App() {
 
               {/* Action Buttons */}
               <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2 text-xs text-[#6E5E95] dark:text-purple-300/80">
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[#F3ECFF] px-3 py-1 dark:bg-purple-950/60">
-                    โปรไฟล์: <strong className="text-[#4B387A] dark:text-purple-100">{PRESETS[settings.preset]?.name}</strong>
+                <div className="flex flex-wrap items-center gap-2 text-xs text-[#5E6B61] dark:text-[#A9B5AC]">
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[#E5D9C3] bg-[#FAF5EA] px-3 py-1 dark:border-[#D4B372]/20 dark:bg-[#22322B]">
+                    โปรไฟล์: <strong className="text-[#254134] dark:text-[#FAF5EA]">{PRESETS[settings.preset]?.name}</strong>
                   </span>
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[#FFEAF0] px-3 py-1 dark:bg-rose-950/50">
-                    สำเนียง: <strong className="text-[#9E355C] dark:text-rose-200">{(TONE_STYLES[settings.toneStyle] || TONE_STYLES.human).shortLabel}</strong>
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[#E5D9C3] bg-[#FAF5EA] px-3 py-1 dark:border-[#D4B372]/20 dark:bg-[#22322B]">
+                    สำเนียง: <strong className="text-[#8B6725] dark:text-[#E5C687]">{(TONE_STYLES[settings.toneStyle] || TONE_STYLES.human).shortLabel}</strong>
                   </span>
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[#E5F3FF] px-3 py-1 dark:bg-sky-950/50">
-                    โมเดล: <strong className="text-[#276399] dark:text-sky-200">{settings.model}</strong>
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[#E5D9C3] bg-[#FAF5EA] px-3 py-1 dark:border-[#D4B372]/20 dark:bg-[#22322B]">
+                    โมเดล: <strong className="text-[#254134] dark:text-[#FAF5EA]">{settings.model}</strong>
                   </span>
                 </div>
 
@@ -925,7 +928,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={handleCancelAnalyze}
-                      className="candy-btn-pink inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold text-white transition-all"
+                      className="inline-flex items-center gap-2 rounded-full border border-[#E5BFB8] bg-[#FBF0EC] px-5 py-2.5 text-sm font-semibold text-[#9A4236] hover:bg-[#F5E1DA] transition-all"
                     >
                       <X className="h-4 w-4" />
                       ยกเลิก
@@ -935,7 +938,7 @@ export default function App() {
                       type="button"
                       disabled={!selectedFile}
                       onClick={handleAnalyze}
-                      className="candy-btn-primary inline-flex items-center gap-2 rounded-full px-6 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50 transition-all"
+                      className="noor-btn-primary inline-flex items-center gap-2 rounded-full px-6 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50 transition-all"
                     >
                       <Play className="h-4 w-4" />
                       เริ่มตรวจพิสูจน์อักษร
@@ -948,21 +951,21 @@ export default function App() {
               {(isAnalyzing || progress.percent > 0) && (
                 <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-800/50">
                   <div className="mb-2 flex items-center justify-between text-xs">
-                    <span className="flex items-center gap-2 font-medium text-slate-700 dark:text-slate-200">
+                    <span className="flex items-center gap-2 font-medium text-[#2A4236] dark:text-[#F4EFE4]">
                       {isAnalyzing ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-600 dark:text-indigo-400" />
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-[#345746] dark:text-[#E5C687]" />
                       ) : (
-                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                        <CheckCircle2 className="h-3.5 w-3.5 text-[#345746] dark:text-emerald-400" />
                       )}
                       {progress.message}
                     </span>
-                    <span className="font-semibold text-indigo-600 dark:text-indigo-400">
+                    <span className="font-semibold text-[#8B6725] dark:text-[#E5C687]">
                       {progress.percent}%
                     </span>
                   </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
+                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#EAE0CE] dark:bg-[#26362F]">
                     <div
-                      className="h-full rounded-full bg-indigo-600 transition-all duration-300 dark:bg-indigo-500"
+                      className="h-full rounded-full bg-gradient-to-r from-[#345746] via-[#4C7560] to-[#CFA861] transition-all duration-300"
                       style={{ width: `${progress.percent}%` }}
                     />
                   </div>
@@ -993,25 +996,25 @@ export default function App() {
 
             {/* Interactive Review Panel */}
             {analysisResult && (
-              <div className="candy-card overflow-hidden rounded-[28px]">
+              <div className="noor-card overflow-hidden rounded-[26px]">
                 {/* Review Header */}
-                <div className="flex flex-col gap-4 border-b border-[#F1E8FF] p-5 dark:border-purple-900/50 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex flex-col gap-4 border-b border-[#EDE3D0] p-5 dark:border-[#D4B372]/15 sm:flex-row sm:items-center sm:justify-between">
                   <div>
-                    <h2 className="text-base font-bold text-[#3A2E5C] dark:text-white">
+                    <h2 className="font-serif-thai text-base font-bold text-[#223B2F] dark:text-[#FAF5EA]">
                       ผลการตรวจพิสูจน์อักษร (Interactive Review)
                     </h2>
                     <div className="mt-2.5 grid grid-cols-3 gap-2">
-                      <div className="rounded-2xl bg-[#F2E9FF] px-3 py-2 dark:bg-purple-950/60">
-                        <div className="text-[10px] font-medium text-[#7A5EC9] dark:text-purple-300">ย่อหน้าทั้งหมด</div>
-                        <div className="text-sm font-bold text-[#3A2E5C] dark:text-white">{analysisResult.totalParagraphs}</div>
+                      <div className="rounded-2xl border border-[#E5D9C3] bg-[#FAF5EA] px-3 py-2 dark:border-[#D4B372]/20 dark:bg-[#22322B]">
+                        <div className="text-[10px] font-medium text-[#7A6A4F] dark:text-[#C9B99B]">ย่อหน้าทั้งหมด</div>
+                        <div className="text-sm font-bold text-[#223B2F] dark:text-[#FAF5EA]">{analysisResult.totalParagraphs}</div>
                       </div>
-                      <div className="rounded-2xl bg-[#FFE7EE] px-3 py-2 dark:bg-rose-950/50">
-                        <div className="text-[10px] font-medium text-[#C04A74] dark:text-rose-300">ข้อเสนอแนะ</div>
-                        <div className="text-sm font-bold text-[#7A2044] dark:text-rose-100">{suggestions.length}</div>
+                      <div className="rounded-2xl border border-[#E6D4AC] bg-[#FBF4E4] px-3 py-2 dark:border-[#D4B372]/25 dark:bg-[#2C281D]">
+                        <div className="text-[10px] font-medium text-[#916D28] dark:text-[#E5C687]">ข้อเสนอแนะ</div>
+                        <div className="text-sm font-bold text-[#6E4F16] dark:text-[#F5DFA9]">{suggestions.length}</div>
                       </div>
-                      <div className="rounded-2xl bg-[#E1F8EC] px-3 py-2 dark:bg-emerald-950/50">
-                        <div className="text-[10px] font-medium text-[#27855B] dark:text-emerald-300">เลือกนำไปใช้</div>
-                        <div className="text-sm font-bold text-[#195E3F] dark:text-emerald-100">{acceptedCount}</div>
+                      <div className="rounded-2xl border border-[#C8DDD2] bg-[#EDF5F0] px-3 py-2 dark:border-emerald-800/40 dark:bg-[#1E332A]">
+                        <div className="text-[10px] font-medium text-[#2F614B] dark:text-emerald-300">เลือกนำไปใช้</div>
+                        <div className="text-sm font-bold text-[#1F4736] dark:text-emerald-100">{acceptedCount}</div>
                       </div>
                     </div>
                   </div>
@@ -1020,7 +1023,7 @@ export default function App() {
                     type="button"
                     disabled={isExporting}
                     onClick={handleExport}
-                    className="candy-btn-mint inline-flex items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60 transition-all"
+                    className="noor-btn-gold inline-flex items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-bold disabled:cursor-not-allowed disabled:opacity-60 transition-all"
                   >
                     {isExporting ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -1144,8 +1147,8 @@ export default function App() {
                               }}
                               className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors ${
                                 item.accepted
-                                  ? 'border-indigo-600 bg-indigo-600 text-white'
-                                  : 'border-slate-300 bg-white text-transparent dark:border-slate-600 dark:bg-slate-800'
+                                  ? 'border-[#345746] bg-[#345746] text-[#FAF5EA]'
+                                  : 'border-[#D5C7AE] bg-[#FFFDFA] text-transparent dark:border-[#D4B372]/30 dark:bg-[#22322B]'
                               }`}
                               aria-label={item.accepted ? 'ปฏิเสธการแก้ไขนี้' : 'ยอมรับการแก้ไขนี้'}
                             >
@@ -1217,7 +1220,7 @@ export default function App() {
       </main>
 
       {/* Footer */}
-      <footer className="mt-8 border-t border-white/60 py-4 text-center text-xs font-semibold text-[#7B6D9E] dark:border-purple-900/40 dark:text-purple-300/70">
+      <footer className="mt-8 border-t border-[#E5D9C3]/80 py-4 text-center text-xs font-semibold text-[#6F796E] dark:border-[#D4B372]/15 dark:text-[#A0ADA4]">
         Dev By Kru.Gorthailand
       </footer>
     </div>
