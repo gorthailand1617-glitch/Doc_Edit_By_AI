@@ -120,6 +120,7 @@ function overlapsGlossaryTerm(original, glossaryList) {
 export async function analyzeDocx(input, options) {
   const {
     apiKey,
+    openRouterApiKey = '',
     preset = 'official',
     toneStyle = 'human',
     model = 'gemini-4-neon',
@@ -189,16 +190,20 @@ export async function analyzeDocx(input, options) {
   const systemPrompt = buildSystemPrompt(preset, glossaryList, toneStyle);
   const aiSuggestions = [];
 
+  const hasGeminiKey = Boolean(apiKey && apiKey.trim());
+  const hasOpenRouterKey = Boolean(openRouterApiKey && openRouterApiKey.trim());
+
   const failoverState = {
-    chain: buildModelChain(model),
+    chain: buildModelChain(model, { hasGeminiKey, hasOpenRouterKey }),
     currentIndex: 0,
   };
   const fallbackEvents = [];
   const usedModels = new Set();
 
+  const initialModelName = failoverState.chain[0]?.model || model;
   emitProgress(
     18,
-    `กำลังส่งตรวจผ่าน ${model} (ทั้งหมด ${batches.length} ชุด)...`,
+    `กำลังส่งตรวจผ่าน ${initialModelName} (ทั้งหมด ${batches.length} ชุด)...`,
     `0 / ${batches.length} ชุด`
   );
 
@@ -215,6 +220,7 @@ export async function analyzeDocx(input, options) {
 
       const { results: batchResults, usedModel } = await proofreadBatchWithGemini({
         apiKey,
+        openRouterApiKey,
         model,
         thinkingLevel,
         systemPrompt,
@@ -237,7 +243,7 @@ export async function analyzeDocx(input, options) {
       completedBatches += 1;
 
       const percent = 18 + (completedBatches / batches.length) * 76;
-      const activeModel = failoverState.chain[failoverState.currentIndex] || usedModel;
+      const activeModel = failoverState.chain[failoverState.currentIndex]?.model || usedModel;
       emitProgress(
         percent,
         `กำลังตรวจสอบเอกสารด้วย ${activeModel}...`,

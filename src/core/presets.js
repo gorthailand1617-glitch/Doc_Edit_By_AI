@@ -81,12 +81,6 @@ export const PRESETS = {
 
 export const GEMINI_MODELS = [
   {
-    id: 'gemini-4-hydrogen',
-    label: 'Gemini 4 Hydrogen (เร็วพิเศษ)',
-    description: 'ประมวลผลรวดเร็ว ประหยัดโควตา เหมาะกับเอกสารยาว',
-    group: 'primary',
-  },
-  {
     id: 'gemini-4-neon',
     label: 'Gemini 4 Neon (สมดุล — แนะนำ)',
     description: 'สมดุลระหว่างความแม่นยำและความเร็วสำหรับงานตรวจพิสูจน์อักษร',
@@ -99,53 +93,79 @@ export const GEMINI_MODELS = [
     group: 'primary',
   },
   {
-    id: 'gemini-2.5-flash',
-    label: 'Gemini 2.5 Flash (สำรอง 1 — แม่นยำ/โควตาสูง)',
-    description: 'รองรับภาษาไทยดีเยี่ยมและมีโควตาใช้งานสูง',
+    id: 'gemini-4-hydrogen',
+    label: 'Gemini 4 Hydrogen (เร็วพิเศษ)',
+    description: 'ประมวลผลรวดเร็ว ประหยัดโควตา เหมาะกับเอกสารยาว',
+    group: 'primary',
+  },
+  {
+    id: 'gemini-3.8-flash',
+    label: 'Gemini 3.8 Flash (สำรอง — แม่นยำสูง)',
+    description: 'รุ่น 3.x ประสิทธิภาพสูง รองรับภาษาไทยดีเยี่ยม',
     group: 'fallback',
   },
   {
-    id: 'gemini-2.5-flash-lite',
-    label: 'Gemini 2.5 Flash-Lite (สำรอง 2 — เร็ว/ประหยัดโควตา)',
-    description: 'เหมาะกับแผนฟรีและเอกสารขนาดใหญ่',
+    id: 'gemini-3.5-flash',
+    label: 'Gemini 3.5 Flash (สำรอง — สมดุล/เสถียร)',
+    description: 'รุ่น 3.x ที่เสถียรและมีโควตาใช้งานสูง',
     group: 'fallback',
   },
   {
-    id: 'gemini-2.0-flash',
-    label: 'Gemini 2.0 Flash (สำรอง 3 — เสถียร)',
-    description: 'โมเดลสำรองที่เสถียรและประมวลผลไว',
-    group: 'fallback',
-  },
-  {
-    id: 'gemini-2.0-flash-lite',
-    label: 'Gemini 2.0 Flash-Lite (สำรอง 4 — ประหยัดสูงสุด)',
-    description: 'โมเดลสำรองลำดับสุดท้ายเพื่อความต่อเนื่องของงาน',
+    id: 'gemini-3.5-flash-lite',
+    label: 'Gemini 3.5 Flash-Lite (สำรอง — เร็ว/ประหยัดโควตา)',
+    description: 'รุ่น 3.x ประหยัดโควตาสูงสุด เหมาะกับเอกสารขนาดใหญ่',
     group: 'fallback',
   },
 ];
 
-export const FALLBACK_MODELS = [
-  'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
-  'gemini-2.0-flash',
-  'gemini-2.0-flash-lite',
+export const GEMINI_FALLBACK_MODELS = [
+  'gemini-4-hydrogen',
+  'gemini-3.8-flash',
+  'gemini-3.5-flash',
+  'gemini-3.5-flash-lite',
+];
+
+export const OPENROUTER_FALLBACK_MODELS = [
+  { id: 'scb10x/typhoon-v2.5-30b-a3b-instruct', label: 'Typhoon 2.5 (SCB 10X — ภาษาไทย)' },
+  { id: 'anthropic/claude-sonnet-4', label: 'Claude Sonnet 4' },
+  { id: 'openai/gpt-4.1-mini', label: 'GPT-4.1 Mini' },
+  { id: 'qwen/qwen-2.5-72b-instruct', label: 'Qwen 2.5 72B' },
 ];
 
 /**
- * Build an ordered, deduplicated failover chain starting with primaryModel
- * followed by the 4 fallback models.
+ * Build an ordered, deduplicated failover chain across Gemini (v4 -> v3.x)
+ * and optional OpenRouter cross-provider Thai models.
  * @param {string} primaryModel
- * @returns {string[]}
+ * @param {{ hasGeminiKey?: boolean, hasOpenRouterKey?: boolean }} [options]
+ * @returns {Array<{ provider: 'gemini' | 'openrouter', model: string }>}
  */
-export function buildModelChain(primaryModel) {
+export function buildModelChain(
+  primaryModel,
+  { hasGeminiKey = true, hasOpenRouterKey = false } = {}
+) {
   const chain = [];
   const seen = new Set();
-  for (const m of [primaryModel, ...FALLBACK_MODELS]) {
-    if (m && !seen.has(m)) {
-      seen.add(m);
-      chain.push(m);
+
+  if (hasGeminiKey) {
+    for (const m of [primaryModel, ...GEMINI_FALLBACK_MODELS]) {
+      const key = `gemini:${m}`;
+      if (m && !seen.has(key)) {
+        seen.add(key);
+        chain.push({ provider: 'gemini', model: m });
+      }
     }
   }
+
+  if (hasOpenRouterKey) {
+    for (const item of OPENROUTER_FALLBACK_MODELS) {
+      const key = `openrouter:${item.id}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        chain.push({ provider: 'openrouter', model: item.id });
+      }
+    }
+  }
+
   return chain;
 }
 

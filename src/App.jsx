@@ -30,8 +30,8 @@ import {
 } from 'lucide-react';
 import {
   CATEGORIES,
-  FALLBACK_MODELS,
   GEMINI_MODELS,
+  OPENROUTER_FALLBACK_MODELS,
   PRESETS,
   THINKING_LEVELS,
   TONE_STYLES,
@@ -45,6 +45,7 @@ const THEME_STORAGE_KEY = 'thai_docx_proofreader_theme_v1';
 
 const DEFAULT_SETTINGS = {
   apiKey: '',
+  openRouterApiKey: '',
   preset: 'official',
   toneStyle: 'human',
   mode: 'trackChanges',
@@ -54,11 +55,17 @@ const DEFAULT_SETTINGS = {
   enableRuleEngine: true,
 };
 
+const VALID_GEMINI_MODEL_IDS = new Set(GEMINI_MODELS.map((m) => m.id));
+
 function loadInitialSettings() {
   try {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return DEFAULT_SETTINGS;
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    const merged = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    if (!VALID_GEMINI_MODEL_IDS.has(merged.model)) {
+      merged.model = DEFAULT_SETTINGS.model;
+    }
+    return merged;
   } catch {
     return DEFAULT_SETTINGS;
   }
@@ -120,6 +127,7 @@ export default function App() {
   const [settings, setSettings] = useState(loadInitialSettings);
   const [darkMode, setDarkMode] = useState(loadInitialDarkMode);
   const [showApiKey, setShowApiKey] = useState(false);
+  const [showOpenRouterKey, setShowOpenRouterKey] = useState(false);
 
   const [selectedFile, setSelectedFile] = useState(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -217,8 +225,8 @@ export default function App() {
       setError('กรุณาเลือกไฟล์ .docx ก่อนเริ่มการตรวจสอบ');
       return;
     }
-    if (!settings.apiKey.trim()) {
-      setError('กรุณากรอก Gemini API Key ในแผงตั้งค่าก่อนเริ่มการตรวจสอบ');
+    if (!settings.apiKey.trim() && !settings.openRouterApiKey.trim()) {
+      setError('กรุณากรอก Gemini API Key หรือ OpenRouter API Key อย่างน้อย 1 รายการในแผงตั้งค่า');
       return;
     }
 
@@ -233,6 +241,7 @@ export default function App() {
     try {
       const result = await analyzeDocx(selectedFile, {
         apiKey: settings.apiKey,
+        openRouterApiKey: settings.openRouterApiKey,
         preset: settings.preset,
         toneStyle: settings.toneStyle,
         model: settings.model,
@@ -386,6 +395,40 @@ export default function App() {
                 </p>
               </div>
 
+              {/* OpenRouter API Key (Optional Cross-Provider Fallback) */}
+              <div>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <label className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
+                    <KeyRound className="h-3.5 w-3.5 text-emerald-500" />
+                    OpenRouter API Key
+                  </label>
+                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-medium text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300">
+                    สำรองข้ามค่าย (ไม่บังคับ)
+                  </span>
+                </div>
+                <div className="relative">
+                  <input
+                    type={showOpenRouterKey ? 'text' : 'password'}
+                    value={settings.openRouterApiKey}
+                    onChange={(e) => updateSetting('openRouterApiKey', e.target.value)}
+                    placeholder="sk-or-v1-... (สำหรับ Typhoon / Claude / GPT / Qwen)"
+                    autoComplete="off"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-3 pr-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-800/80 dark:text-white dark:focus:bg-slate-800"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowOpenRouterKey((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                    aria-label={showOpenRouterKey ? 'ซ่อน OpenRouter Key' : 'แสดง OpenRouter Key'}
+                  >
+                    {showOpenRouterKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  หาก Gemini โควตาเต็มทุกตัว ระบบจะสลับข้ามไปใช้ Typhoon (SCB 10X) และโมเดลค่ายอื่นผ่าน OpenRouter อัตโนมัติ
+                </p>
+              </div>
+
               {/* Document Preset */}
               <div>
                 <label className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
@@ -507,7 +550,7 @@ export default function App() {
                         </option>
                       ))}
                     </optgroup>
-                    <optgroup label="โมเดลสำรอง (โควตาสูง / แผนฟรี)">
+                    <optgroup label="โมเดลสำรอง (Gemini 3.x รุ่นปัจจุบัน)">
                       {GEMINI_MODELS.filter((m) => m.group === 'fallback').map((m) => (
                         <option key={m.id} value={m.id}>
                           {m.label}
@@ -520,22 +563,40 @@ export default function App() {
                   <div className="mt-2 rounded-xl border border-indigo-100 bg-indigo-50/60 p-2.5 dark:border-indigo-900/50 dark:bg-indigo-950/30">
                     <div className="flex items-center gap-1.5 text-[11px] font-semibold text-indigo-800 dark:text-indigo-300">
                       <RefreshCw className="h-3 w-3 shrink-0" />
-                      ระบบสลับโมเดลสำรองอัตโนมัติ ({FALLBACK_MODELS.length} โมเดล)
+                      ระบบสลับโมเดลสำรองอัตโนมัติ
                     </div>
                     <p className="mt-0.5 text-[10px] leading-relaxed text-indigo-700/90 dark:text-indigo-300/80">
-                      หากโมเดลหลักโควตาหมด (429) จะสลับตามลำดับอัตโนมัติ:
+                      ลำดับสำรอง Gemini 3.x / 4 (เมื่อเจอโควตาเต็ม 429):
                     </p>
                     <div className="mt-1.5 flex flex-wrap items-center gap-1">
-                      {buildModelChain(settings.model)
+                      {buildModelChain(settings.model, { hasGeminiKey: true, hasOpenRouterKey: false })
                         .slice(1)
-                        .map((fallbackId, idx) => (
+                        .map((entry, idx) => (
                           <span
-                            key={fallbackId}
+                            key={entry.model}
                             className="inline-flex items-center rounded-md bg-white/90 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 ring-1 ring-indigo-200/80 dark:bg-slate-800 dark:text-slate-200 dark:ring-indigo-800/60"
                           >
-                            {idx + 1}. {fallbackId}
+                            {idx + 1}. {entry.model}
                           </span>
                         ))}
+                    </div>
+                    <p className="mt-2 text-[10px] leading-relaxed text-emerald-700 dark:text-emerald-300">
+                      สำรองข้ามค่ายผ่าน OpenRouter{' '}
+                      {settings.openRouterApiKey.trim() ? '(เปิดใช้งานอยู่)' : '(กรอก OpenRouter Key เพื่อเปิดใช้)'}:
+                    </p>
+                    <div className="mt-1 flex flex-wrap items-center gap-1">
+                      {OPENROUTER_FALLBACK_MODELS.map((m, idx) => (
+                        <span
+                          key={m.id}
+                          className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-medium ring-1 ${
+                            settings.openRouterApiKey.trim()
+                              ? 'bg-emerald-50 text-emerald-800 ring-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-200 dark:ring-emerald-800/60'
+                              : 'bg-white/60 text-slate-400 ring-slate-200/70 dark:bg-slate-900/50 dark:text-slate-500 dark:ring-slate-800'
+                          }`}
+                        >
+                          {idx + 1}. {m.label}
+                        </span>
+                      ))}
                     </div>
                   </div>
                 </div>
