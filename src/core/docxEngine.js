@@ -121,6 +121,7 @@ export async function analyzeDocx(input, options) {
   const {
     apiKey,
     preset = 'official',
+    toneStyle = 'human',
     model = 'gemini-4-neon',
     thinkingLevel = 'medium',
     glossary = '',
@@ -185,7 +186,7 @@ export async function analyzeDocx(input, options) {
 
   // 2. Gemini API Batch Processing (max 15 paragraphs / 6,000 chars, concurrency = 3)
   const batches = buildBatches(paragraphs);
-  const systemPrompt = buildSystemPrompt(preset, glossaryList);
+  const systemPrompt = buildSystemPrompt(preset, glossaryList, toneStyle);
   const aiSuggestions = [];
 
   emitProgress(

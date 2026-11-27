@@ -15,6 +15,7 @@ import {
   Highlighter,
   KeyRound,
   Loader2,
+  MessageSquareText,
   Moon,
   Play,
   Settings2,
@@ -31,6 +32,7 @@ import {
   GEMINI_MODELS,
   PRESETS,
   THINKING_LEVELS,
+  TONE_STYLES,
   parseGlossary,
 } from './core/presets.js';
 import { analyzeDocx, exportDocx } from './core/docxEngine.js';
@@ -41,6 +43,7 @@ const THEME_STORAGE_KEY = 'thai_docx_proofreader_theme_v1';
 const DEFAULT_SETTINGS = {
   apiKey: '',
   preset: 'official',
+  toneStyle: 'human',
   mode: 'trackChanges',
   model: 'gemini-4-neon',
   thinkingLevel: 'medium',
@@ -228,6 +231,7 @@ export default function App() {
       const result = await analyzeDocx(selectedFile, {
         apiKey: settings.apiKey,
         preset: settings.preset,
+        toneStyle: settings.toneStyle,
         model: settings.model,
         thinkingLevel: settings.thinkingLevel,
         glossary: settings.glossary,
@@ -412,6 +416,36 @@ export default function App() {
                     );
                   })}
                 </div>
+              </div>
+
+              {/* Tone Style: Human vs AI */}
+              <div>
+                <label className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
+                  <MessageSquareText className="h-3.5 w-3.5 text-indigo-500" />
+                  ระดับสำเนียงภาษา (มนุษย์ ↔ AI)
+                </label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {Object.values(TONE_STYLES).map((tone) => {
+                    const active = (settings.toneStyle || 'human') === tone.key;
+                    return (
+                      <button
+                        key={tone.key}
+                        type="button"
+                        onClick={() => updateSetting('toneStyle', tone.key)}
+                        className={`rounded-xl border px-2 py-2 text-center text-xs font-medium transition-all ${
+                          active
+                            ? 'border-indigo-500 bg-indigo-600 text-white shadow-sm'
+                            : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        {tone.shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="mt-1 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+                  {(TONE_STYLES[settings.toneStyle] || TONE_STYLES.human).description}
+                </p>
               </div>
 
               {/* Output Mode */}
@@ -599,6 +633,9 @@ export default function App() {
                 <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                   <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-1 dark:bg-slate-800">
                     โปรไฟล์: <strong className="text-slate-700 dark:text-slate-200">{PRESETS[settings.preset]?.name}</strong>
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-1 dark:bg-slate-800">
+                    สำเนียง: <strong className="text-slate-700 dark:text-slate-200">{(TONE_STYLES[settings.toneStyle] || TONE_STYLES.human).shortLabel}</strong>
                   </span>
                   <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-1 dark:bg-slate-800">
                     โมเดล: <strong className="text-slate-700 dark:text-slate-200">{settings.model}</strong>
@@ -874,8 +911,8 @@ export default function App() {
       </main>
 
       {/* Footer */}
-      <footer className="mt-8 border-t border-slate-200/80 py-4 text-center text-xs text-slate-500 dark:border-slate-800/80 dark:text-slate-400">
-        Dev By Kru.gorthailand
+      <footer className="mt-8 border-t border-slate-200/80 py-4 text-center text-xs font-medium text-slate-500 dark:border-slate-800/80 dark:text-slate-400">
+        Dev By Kru.Gorthailand
       </footer>
     </div>
   );

@@ -103,6 +103,33 @@ export const THINKING_LEVELS = [
   { id: 'high', label: 'สูง (High) — ละเอียดมาก' },
 ];
 
+export const TONE_STYLES = {
+  human: {
+    key: 'human',
+    label: 'ใกล้เคียงภาษามนุษย์',
+    shortLabel: 'ภาษามนุษย์',
+    description: 'สำนวนลื่นไหลเป็นธรรมชาติแบบนักเขียนไทย ลดกลิ่นอายภาษา AI และคงน้ำเสียงเดิมของผู้เขียน',
+    instruction:
+      'เน้นการปรับแก้ให้สำนวนภาษาไทยลื่นไหล เป็นธรรมชาติ และอ่านเหมือนคนไทยตัวจริงเขียนมากที่สุด หลีกเลี่ยงสำนวนแข็งทื่อ คำเชื่อมซ้ำซาก หรือโครงสร้างประโยคแบบแปลจากภาษาอังกฤษ/AI (เช่น "นอกจากนี้ ยังมี...", "ในส่วนของ...", "ทั้งนี้ เพื่อเป็นการ...") พร้อมรักษาเอกลักษณ์และน้ำเสียงเดิมของผู้เขียนไว้ให้มากที่สุด',
+  },
+  balanced: {
+    key: 'balanced',
+    label: 'สมดุล (มนุษย์ + AI)',
+    shortLabel: 'สมดุล',
+    description: 'ผสมผสานความลื่นไหลเป็นธรรมชาติเข้ากับความชัดเจนเป็นระบบอย่างลงตัว',
+    instruction:
+      'ปรับแก้โดยรักษาสมดุลระหว่างความเป็นธรรมชาติของภาษาไทยกับความชัดเจนเป็นระบบ อ่านเข้าใจง่าย กระชับ และสอดคล้องกับระดับภาษาของเอกสาร',
+  },
+  ai: {
+    key: 'ai',
+    label: 'มาตรฐาน AI (เป็นระบบ)',
+    shortLabel: 'มาตรฐาน AI',
+    description: 'โครงสร้างประโยคกระชับ ชัดเจน เป็นระเบียบ และยึดหลักไวยากรณ์อย่างเคร่งครัด',
+    instruction:
+      'เน้นความถูกต้องแม่นยำตามหลักไวยากรณ์ โครงสร้างประโยคที่เป็นระเบียบ กระชับ ชัดเจน ตรงประเด็น และเป็นมาตรฐานเดียวกันทั้งเอกสาร',
+  },
+};
+
 /**
  * Parse raw glossary textarea (newline or comma separated) into clean unique terms.
  * @param {string} raw
@@ -126,10 +153,12 @@ export function parseGlossary(raw) {
  * Build the System Prompt for Thai proofreading based on Royal Society standards.
  * @param {string} presetKey
  * @param {string[]} glossaryList
+ * @param {string} [toneStyleKey]
  * @returns {string}
  */
-export function buildSystemPrompt(presetKey = 'official', glossaryList = []) {
+export function buildSystemPrompt(presetKey = 'official', glossaryList = [], toneStyleKey = 'human') {
   const preset = PRESETS[presetKey] || PRESETS.official;
+  const tone = TONE_STYLES[toneStyleKey] || TONE_STYLES.human;
 
   const glossarySection =
     glossaryList.length > 0
@@ -140,6 +169,9 @@ export function buildSystemPrompt(presetKey = 'official', glossaryList = []) {
 
 ### โปรไฟล์เอกสารที่กำลังตรวจ: ${preset.name}
 ${preset.guidelines.map((g, i) => `${i + 1}. ${g}`).join('\n')}
+
+### ระดับสำเนียงและสไตล์ภาษาที่ต้องการ: ${tone.label}
+${tone.instruction}
 ${glossarySection}
 ### หมวดหมู่การแก้ไข (category) ที่อนุญาตให้ใช้เท่านั้น
 - "spelling": คำสะกดผิด พิมพ์ตก พิมพ์เกิน สระ/วรรณยุกต์ผิดตำแหน่ง หรือคำทับศัพท์ผิดหลักราชบัณฑิตยสภา
