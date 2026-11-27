@@ -8,6 +8,7 @@ import {
   CheckSquare,
   Cpu,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   FileText,
@@ -17,6 +18,7 @@ import {
   Loader2,
   MessageSquareText,
   Moon,
+  Pencil,
   Play,
   RefreshCw,
   Settings2,
@@ -128,6 +130,10 @@ export default function App() {
   const [darkMode, setDarkMode] = useState(loadInitialDarkMode);
   const [showApiKey, setShowApiKey] = useState(false);
   const [showOpenRouterKey, setShowOpenRouterKey] = useState(false);
+  const [editingGeminiKey, setEditingGeminiKey] = useState(() => !loadInitialSettings().apiKey.trim());
+  const [editingOpenRouterKey, setEditingOpenRouterKey] = useState(
+    () => !loadInitialSettings().openRouterApiKey.trim()
+  );
 
   const [selectedFile, setSelectedFile] = useState(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -368,65 +374,167 @@ export default function App() {
 
               {/* Gemini API Key */}
               <div>
-                <label className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
-                  <KeyRound className="h-3.5 w-3.5 text-indigo-500" />
-                  Gemini API Key
-                </label>
-                <div className="relative">
-                  <input
-                    type={showApiKey ? 'text' : 'password'}
-                    value={settings.apiKey}
-                    onChange={(e) => updateSetting('apiKey', e.target.value)}
-                    placeholder="AIzaSy..."
-                    autoComplete="off"
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-3 pr-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-800/80 dark:text-white dark:focus:bg-slate-800"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowApiKey((v) => !v)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-                    aria-label={showApiKey ? 'ซ่อน API Key' : 'แสดง API Key'}
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <label className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
+                    <KeyRound className="h-3.5 w-3.5 text-indigo-500" />
+                    Gemini API Key
+                  </label>
+                  <a
+                    href="https://aistudio.google.com/apikey"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-600 hover:text-indigo-700 hover:underline dark:text-indigo-400 dark:hover:text-indigo-300"
                   >
-                    {showApiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
+                    ขอ API Key
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
                 </div>
-                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                  เก็บไว้ในเครื่องของคุณเท่านั้น (localStorage) ส่งตรงไปยัง Google Gemini API
-                </p>
+
+                {!editingGeminiKey && settings.apiKey.trim() ? (
+                  <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 dark:border-emerald-900/60 dark:bg-emerald-950/30">
+                    <div className="flex items-center gap-2 text-xs font-medium text-emerald-800 dark:text-emerald-300">
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                      <span>บันทึก Gemini API Key แล้ว</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setEditingGeminiKey(true)}
+                      className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-white/80 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+                    >
+                      <Pencil className="h-3 w-3" />
+                      แก้ไข
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex items-center gap-1.5">
+                      <div className="relative flex-1">
+                        <input
+                          type={showApiKey ? 'text' : 'password'}
+                          value={settings.apiKey}
+                          onChange={(e) => updateSetting('apiKey', e.target.value)}
+                          onBlur={() => {
+                            if (settings.apiKey.trim()) setEditingGeminiKey(false);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && settings.apiKey.trim()) {
+                              setEditingGeminiKey(false);
+                            }
+                          }}
+                          placeholder="AIzaSy..."
+                          autoComplete="off"
+                          className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-3 pr-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-800/80 dark:text-white dark:focus:bg-slate-800"
+                        />
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => setShowApiKey((v) => !v)}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                          aria-label={showApiKey ? 'ซ่อน API Key' : 'แสดง API Key'}
+                        >
+                          {showApiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                        </button>
+                      </div>
+                      {settings.apiKey.trim() && (
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => setEditingGeminiKey(false)}
+                          className="shrink-0 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-700 transition-colors"
+                        >
+                          บันทึก
+                        </button>
+                      )}
+                    </div>
+                    <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                      เก็บไว้ในเครื่องของคุณเท่านั้น (localStorage) ส่งตรงไปยัง Google Gemini API
+                    </p>
+                  </>
+                )}
               </div>
 
               {/* OpenRouter API Key (Optional Cross-Provider Fallback) */}
               <div>
-                <div className="mb-1.5 flex items-center justify-between">
+                <div className="mb-1.5 flex items-center justify-between gap-2">
                   <label className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
                     <KeyRound className="h-3.5 w-3.5 text-emerald-500" />
                     OpenRouter API Key
+                    <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-normal text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                      ไม่บังคับ
+                    </span>
                   </label>
-                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-medium text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300">
-                    สำรองข้ามค่าย (ไม่บังคับ)
-                  </span>
-                </div>
-                <div className="relative">
-                  <input
-                    type={showOpenRouterKey ? 'text' : 'password'}
-                    value={settings.openRouterApiKey}
-                    onChange={(e) => updateSetting('openRouterApiKey', e.target.value)}
-                    placeholder="sk-or-v1-... (สำหรับ Typhoon / Claude / GPT / Qwen)"
-                    autoComplete="off"
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-3 pr-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-800/80 dark:text-white dark:focus:bg-slate-800"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowOpenRouterKey((v) => !v)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-                    aria-label={showOpenRouterKey ? 'ซ่อน OpenRouter Key' : 'แสดง OpenRouter Key'}
+                  <a
+                    href="https://openrouter.ai/keys"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600 hover:text-emerald-700 hover:underline dark:text-emerald-400 dark:hover:text-emerald-300"
                   >
-                    {showOpenRouterKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
+                    ขอ API Key
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
                 </div>
-                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                  หาก Gemini โควตาเต็มทุกตัว ระบบจะสลับข้ามไปใช้ Typhoon (SCB 10X) และโมเดลค่ายอื่นผ่าน OpenRouter อัตโนมัติ
-                </p>
+
+                {!editingOpenRouterKey && settings.openRouterApiKey.trim() ? (
+                  <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 dark:border-emerald-900/60 dark:bg-emerald-950/30">
+                    <div className="flex items-center gap-2 text-xs font-medium text-emerald-800 dark:text-emerald-300">
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                      <span>บันทึก OpenRouter Key แล้ว</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setEditingOpenRouterKey(true)}
+                      className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-white/80 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+                    >
+                      <Pencil className="h-3 w-3" />
+                      แก้ไข
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex items-center gap-1.5">
+                      <div className="relative flex-1">
+                        <input
+                          type={showOpenRouterKey ? 'text' : 'password'}
+                          value={settings.openRouterApiKey}
+                          onChange={(e) => updateSetting('openRouterApiKey', e.target.value)}
+                          onBlur={() => {
+                            if (settings.openRouterApiKey.trim()) setEditingOpenRouterKey(false);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && settings.openRouterApiKey.trim()) {
+                              setEditingOpenRouterKey(false);
+                            }
+                          }}
+                          placeholder="sk-or-v1-... (สำหรับ Typhoon / Claude / GPT)"
+                          autoComplete="off"
+                          className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-3 pr-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-800/80 dark:text-white dark:focus:bg-slate-800"
+                        />
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => setShowOpenRouterKey((v) => !v)}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                          aria-label={showOpenRouterKey ? 'ซ่อน OpenRouter Key' : 'แสดง OpenRouter Key'}
+                        >
+                          {showOpenRouterKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                        </button>
+                      </div>
+                      {settings.openRouterApiKey.trim() && (
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => setEditingOpenRouterKey(false)}
+                          className="shrink-0 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors"
+                        >
+                          บันทึก
+                        </button>
+                      )}
+                    </div>
+                    <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                      สำรองข้ามค่ายอัตโนมัติ (Typhoon 2.5 / Claude / GPT / Qwen) เมื่อ Gemini โควตาเต็ม
+                    </p>
+                  </>
+                )}
               </div>
 
               {/* Document Preset */}
