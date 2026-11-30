@@ -52,17 +52,15 @@ function parseJsonResponse(rawText) {
   try {
     parsed = JSON.parse(cleaned);
   } catch {
-    // Fallback: extract first JSON array block if model added brief prose around it
     const startIdx = cleaned.indexOf('[');
     const endIdx = cleaned.lastIndexOf(']');
     if (startIdx !== -1 && endIdx > startIdx) {
       parsed = JSON.parse(cleaned.slice(startIdx, endIdx + 1));
     } else {
-      throw new Error('ไม่พบโครงสร้าง JSON Array ในคำตอบ');
+      throw new Error('INVALID_JSON_ARRAY');
     }
   }
 
-  // Some OpenAI-compatible models wrap array inside an object key like { items: [...] }
   if (parsed && !Array.isArray(parsed) && typeof parsed === 'object') {
     const firstArrayVal = Object.values(parsed).find((v) => Array.isArray(v));
     if (firstArrayVal) {
@@ -79,6 +77,8 @@ function parseJsonResponse(rawText) {
         typeof item.original === 'string' &&
         typeof item.replacement === 'string' &&
         item.original.length > 0 &&
+        item.original.length <= 1000 &&
+        item.replacement.length <= Math.max(item.original.length * 4 + 200, 500) &&
         item.original !== item.replacement
     )
     .map((item) => ({
@@ -88,10 +88,45 @@ function parseJsonResponse(rawText) {
       category: VALID_CATEGORIES.has(item.category) ? item.category : 'spelling',
       reason:
         typeof item.reason === 'string' && item.reason.trim()
-          ? item.reason.trim()
+          ? item.reason.trim().slice(0, 400)
           : 'ปรับปรุงความถูกต้องของภาษา',
       source: 'ai',
     }));
+}
+
+function mapGeminiHttpError(status) {
+  if (status === 401 || status === 403) {
+    return 'Gemini API Key ไม่ถูกต้องหรือไม่มีสิทธิ์เข้าถึงบริการ';
+  }
+  if (status === 404) {
+    return 'ไม่พบโมเดล Gemini ที่เลือกหรือไม่พร้อมใช้งานสำหรับ API Key นี้';
+  }
+  if (status === 429) {
+    return 'โควตาการใช้งาน Gemini API เต็มชั่วคราว (HTTP 429)';
+  }
+  if (status >= 500) {
+    return `เซิร์ฟเวอร์ Gemini API ขัดข้องชั่วคราว (HTTP ${status})`;
+  }
+  return `คำขอไปยัง Gemini API ไม่สำเร็จ (HTTP ${status})`;
+}
+
+function mapOpenRouterHttpError(status) {
+  if (status === 401 || status === 403) {
+    return 'OpenRouter API Key ไม่ถูกต้องหรือไม่มีสิทธิ์เข้าถึง';
+  }
+  if (status === 402) {
+    return 'เครดิต OpenRouter ไม่เพียงพอ (HTTP 402)';
+  }
+  if (status === 404) {
+    return 'ไม่พบโมเดลที่เลือกบน OpenRouter (HTTP 404)';
+  }
+  if (status === 429) {
+    return 'โควตาการใช้งาน OpenRouter เต็มชั่วคราว (HTTP 429)';
+  }
+  if (status >= 500) {
+    return `เซิร์ฟเวอร์ OpenRouter ขัดข้องชั่วคราว (HTTP ${status})`;
+  }
+  return `คำขอไปยัง OpenRouter ไม่สำเร็จ (HTTP ${status})`;
 }
 
 async function callSingleGeminiModel({
@@ -101,9 +136,12 @@ async function callSingleGeminiModel({
   systemPrompt,
   userPrompt,
   hasFallback,
+  failoverState,
+  chainIndex,
   signal,
 }) {
-  const endpoint = `${GEMINI_API_BASE}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
+  // Pass API key via request header instead of URL query string
+  const endpoint = `${GEMINI_API_BASE}/${encodeURIComponent(model)}:generateContent`;
 
   let includeThinking = Boolean(thinkingLevel);
   const maxRetries = hasFallback ? 1 : 3;
@@ -111,6 +149,11 @@ async function callSingleGeminiModel({
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     if (signal?.aborted) {
       throw new DOMException('Aborted', 'AbortError');
+    }
+    if (failoverState && failoverState.currentIndex !== chainIndex) {
+      const staleErr = new Error('สลับไปใช้โมเดลสำรองแล้ว');
+      staleErr.canFallback = true;
+      throw staleErr;
     }
 
     const generationConfig = {
@@ -144,24 +187,24 @@ async function callSingleGeminiModel({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey.trim(),
         },
         body: JSON.stringify(body),
         signal,
       });
     } catch (networkErr) {
       if (networkErr.name === 'AbortError') throw networkErr;
-      if (attempt < maxRetries) {
+      if (attempt < maxRetries && (!failoverState || failoverState.currentIndex === chainIndex)) {
         const delayMs = 1500 * Math.pow(2, attempt) + Math.floor(Math.random() * 400);
         await sleep(delayMs, signal);
         continue;
       }
-      const err = new Error(`ไม่สามารถเชื่อมต่อ Gemini API ได้: ${networkErr.message}`);
+      const err = new Error('ไม่สามารถเชื่อมต่อบริการ Gemini API ได้ กรุณาตรวจสอบเครือข่าย');
       err.canFallback = true;
       err.fallbackReason = 'เชื่อมต่อไม่สำเร็จ';
       throw err;
     }
 
-    // Automatic fallback: strip thinkingConfig on HTTP 400 and retry immediately
     if (response.status === 400 && includeThinking) {
       includeThinking = false;
       attempt -= 1;
@@ -169,15 +212,7 @@ async function callSingleGeminiModel({
     }
 
     if (response.status === 401 || response.status === 403) {
-      let errMsg = `HTTP ${response.status}`;
-      try {
-        const errJson = await response.json();
-        errMsg = errJson?.error?.message || errMsg;
-      } catch {
-        // ignore
-      }
-      const err = new Error(`Gemini API Key ไม่ถูกต้องหรือไม่มีสิทธิ์เข้าถึง (${errMsg})`);
-      // Allow failing over to OpenRouter if configured, but skip other Gemini models
+      const err = new Error(mapGeminiHttpError(response.status));
       err.canFallback = true;
       err.skipSameProvider = true;
       err.fallbackReason = 'Gemini Key ไม่มีสิทธิ์';
@@ -185,7 +220,7 @@ async function callSingleGeminiModel({
     }
 
     if (response.status === 404) {
-      const err = new Error(`โมเดล ${model} ไม่พร้อมใช้งานสำหรับ API Key นี้ (HTTP 404)`);
+      const err = new Error(mapGeminiHttpError(404));
       err.canFallback = true;
       err.fallbackReason = 'ไม่พร้อมใช้งาน (404)';
       throw err;
@@ -198,7 +233,11 @@ async function callSingleGeminiModel({
         /quota|billing|limit:\s*0|exceeded/i.test(errText) &&
         hasFallback;
 
-      if (!isHardQuotaExhausted && attempt < maxRetries) {
+      if (
+        !isHardQuotaExhausted &&
+        attempt < maxRetries &&
+        (!failoverState || failoverState.currentIndex === chainIndex)
+      ) {
         const retryAfterHeader = response.headers.get('Retry-After');
         const retryAfterSec = retryAfterHeader ? Number(retryAfterHeader) : NaN;
         const baseDelay = Number.isFinite(retryAfterSec)
@@ -209,9 +248,7 @@ async function callSingleGeminiModel({
         continue;
       }
 
-      const err = new Error(
-        `โมเดล ${model} ตอบกลับสถานะ ${response.status}: ${errText.slice(0, 200)}`
-      );
+      const err = new Error(mapGeminiHttpError(response.status));
       err.canFallback = true;
       err.fallbackReason =
         response.status === 429 ? 'โควตาเต็ม (429)' : `เซิร์ฟเวอร์ขัดข้อง (${response.status})`;
@@ -219,14 +256,7 @@ async function callSingleGeminiModel({
     }
 
     if (!response.ok) {
-      let errMsg = `HTTP ${response.status}`;
-      try {
-        const errJson = await response.json();
-        errMsg = errJson?.error?.message || errMsg;
-      } catch {
-        // ignore
-      }
-      const err = new Error(`Gemini API (${model}) เกิดข้อผิดพลาด: ${errMsg}`);
+      const err = new Error(mapGeminiHttpError(response.status));
       err.canFallback = response.status >= 500 || response.status === 400;
       err.fallbackReason = `ข้อผิดพลาด (${response.status})`;
       throw err;
@@ -243,12 +273,12 @@ async function callSingleGeminiModel({
 
     try {
       return parseJsonResponse(textPart);
-    } catch (parseErr) {
-      if (attempt < maxRetries) {
+    } catch {
+      if (attempt < maxRetries && (!failoverState || failoverState.currentIndex === chainIndex)) {
         await sleep(1000 * Math.pow(2, attempt), signal);
         continue;
       }
-      const err = new Error(`ไม่สามารถแปลงผลลัพธ์ JSON จาก ${model} ได้: ${parseErr.message}`);
+      const err = new Error(`โมเดล ${model} ส่งผลลัพธ์ JSON ไม่สมบูรณ์`);
       err.canFallback = true;
       err.fallbackReason = 'ผลลัพธ์ JSON ไม่สมบูรณ์';
       throw err;
@@ -264,29 +294,35 @@ async function callSingleOpenRouterModel({
   systemPrompt,
   userPrompt,
   hasFallback,
+  failoverState,
+  chainIndex,
   signal,
 }) {
   const maxRetries = hasFallback ? 1 : 2;
-  const referer =
-    typeof window !== 'undefined' && window.location?.origin
-      ? window.location.origin
-      : 'https://gorthailand1617-glitch.github.io';
+  const headers = {
+    Authorization: `Bearer ${openRouterApiKey.trim()}`,
+    'Content-Type': 'application/json',
+    'X-Title': 'Thai Docx Proofreader Pro',
+  };
+  if (typeof window !== 'undefined' && window.location?.origin?.startsWith('https://')) {
+    headers['HTTP-Referer'] = window.location.origin;
+  }
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     if (signal?.aborted) {
       throw new DOMException('Aborted', 'AbortError');
+    }
+    if (failoverState && failoverState.currentIndex !== chainIndex) {
+      const staleErr = new Error('สลับไปใช้โมเดลสำรองแล้ว');
+      staleErr.canFallback = true;
+      throw staleErr;
     }
 
     let response;
     try {
       response = await fetch(OPENROUTER_API_URL, {
         method: 'POST',
-        headers: {
-          Authorization: `Bearer ${openRouterApiKey.trim()}`,
-          'Content-Type': 'application/json',
-          'HTTP-Referer': referer,
-          'X-Title': 'Thai Docx Proofreader Pro',
-        },
+        headers,
         body: JSON.stringify({
           model,
           temperature: 0.1,
@@ -302,26 +338,30 @@ async function callSingleOpenRouterModel({
       });
     } catch (networkErr) {
       if (networkErr.name === 'AbortError') throw networkErr;
-      if (attempt < maxRetries) {
+      if (attempt < maxRetries && (!failoverState || failoverState.currentIndex === chainIndex)) {
         await sleep(1500 * Math.pow(2, attempt), signal);
         continue;
       }
-      const err = new Error(`ไม่สามารถเชื่อมต่อ OpenRouter ได้: ${networkErr.message}`);
+      const err = new Error('ไม่สามารถเชื่อมต่อบริการ OpenRouter ได้ กรุณาตรวจสอบเครือข่าย');
       err.canFallback = true;
       err.fallbackReason = 'เชื่อมต่อไม่สำเร็จ';
       throw err;
     }
 
     if (response.status === 401 || response.status === 403) {
-      const err = new Error('OpenRouter API Key ไม่ถูกต้องหรือไม่มีสิทธิ์เข้าถึง');
+      const err = new Error(mapOpenRouterHttpError(response.status));
       err.canFallback = false;
       throw err;
     }
 
     if ([402, 404, 429, 500, 502, 503].includes(response.status)) {
-      const errText = await response.text().catch(() => '');
-      const isHardFail = [402, 404].includes(response.status) || (response.status === 429 && hasFallback);
-      if (!isHardFail && attempt < maxRetries) {
+      const isHardFail =
+        [402, 404].includes(response.status) || (response.status === 429 && hasFallback);
+      if (
+        !isHardFail &&
+        attempt < maxRetries &&
+        (!failoverState || failoverState.currentIndex === chainIndex)
+      ) {
         await sleep(1500 * Math.pow(2, attempt), signal);
         continue;
       }
@@ -330,17 +370,14 @@ async function callSingleOpenRouterModel({
         404: 'ไม่พบโมเดล (404)',
         429: 'โควตาเต็ม (429)',
       };
-      const err = new Error(
-        `OpenRouter (${model}) ตอบกลับสถานะ ${response.status}: ${errText.slice(0, 180)}`
-      );
+      const err = new Error(mapOpenRouterHttpError(response.status));
       err.canFallback = true;
       err.fallbackReason = reasonMap[response.status] || `ขัดข้อง (${response.status})`;
       throw err;
     }
 
     if (!response.ok) {
-      const errText = await response.text().catch(() => '');
-      const err = new Error(`OpenRouter (${model}) เกิดข้อผิดพลาด HTTP ${response.status}: ${errText.slice(0, 180)}`);
+      const err = new Error(mapOpenRouterHttpError(response.status));
       err.canFallback = true;
       err.fallbackReason = `ข้อผิดพลาด (${response.status})`;
       throw err;
@@ -352,12 +389,12 @@ async function callSingleOpenRouterModel({
 
     try {
       return parseJsonResponse(content);
-    } catch (parseErr) {
-      if (attempt < maxRetries) {
+    } catch {
+      if (attempt < maxRetries && (!failoverState || failoverState.currentIndex === chainIndex)) {
         await sleep(1000 * Math.pow(2, attempt), signal);
         continue;
       }
-      const err = new Error(`ไม่สามารถแปลง JSON จาก ${model} ได้: ${parseErr.message}`);
+      const err = new Error(`โมเดล ${model} ส่งผลลัพธ์ JSON ไม่สมบูรณ์`);
       err.canFallback = true;
       err.fallbackReason = 'ผลลัพธ์ JSON ไม่สมบูรณ์';
       throw err;
@@ -369,7 +406,7 @@ async function callSingleOpenRouterModel({
 
 /**
  * Call Gemini API (v1beta) with automatic failover across Gemini 4 -> Gemini 3.x
- * and optional OpenRouter cross-provider Thai models (Typhoon, Claude, GPT, Qwen).
+ * and optional OpenRouter cross-provider Thai models.
  */
 export async function proofreadBatchWithGemini({
   apiKey,
@@ -389,7 +426,7 @@ export async function proofreadBatchWithGemini({
     throw new Error('กรุณากรอก Gemini API Key หรือ OpenRouter API Key อย่างน้อย 1 รายการ');
   }
   if (!paragraphs || paragraphs.length === 0) {
-    return { results: [], usedModel: model };
+    return { results: [], usedModel: model, usedProvider: 'gemini' };
   }
 
   const state = failoverState || {
@@ -397,8 +434,14 @@ export async function proofreadBatchWithGemini({
     currentIndex: 0,
   };
 
-  const userPayload = paragraphs.map((p) => ({ id: p.id, text: p.text }));
-  const userPrompt = `กรุณาตรวจพิสูจน์อักษรย่อหน้าต่อไปนี้ และส่งคืนเฉพาะรายการที่ต้องแก้ไขเป็น JSON Array:\n\n${JSON.stringify(userPayload, null, 2)}`;
+  const userPayload = paragraphs.map((p) => {
+    const item = { id: p.id, text: p.text };
+    if (p.sectionPath) item.section = p.sectionPath;
+    if (p.prevContext) item.prevContext = p.prevContext;
+    return item;
+  });
+
+  const userPrompt = `กรุณาตรวจพิสูจน์อักษรเฉพาะข้อความในฟิลด์ "text" ของแต่ละย่อหน้าด้านล่าง (ฟิลด์ "section" และ "prevContext" ใช้เพื่อเข้าใจบริบทเท่านั้น ห้ามส่งคืน) และตอบกลับเป็น JSON Array:\n\n<document_paragraphs>\n${JSON.stringify(userPayload, null, 2)}\n</document_paragraphs>`;
 
   let lastError = null;
 
@@ -416,6 +459,8 @@ export async function proofreadBatchWithGemini({
               systemPrompt,
               userPrompt,
               hasFallback,
+              failoverState: state,
+              chainIndex: idx,
               signal,
             })
           : await callSingleGeminiModel({
@@ -425,9 +470,20 @@ export async function proofreadBatchWithGemini({
               systemPrompt,
               userPrompt,
               hasFallback,
+              failoverState: state,
+              chainIndex: idx,
               signal,
             });
-      return { results, usedModel: entry.model };
+
+      return {
+        results: results.map((item) => ({
+          ...item,
+          provider: entry.provider,
+          modelUsed: entry.model,
+        })),
+        usedModel: entry.model,
+        usedProvider: entry.provider,
+      };
     } catch (err) {
       if (err.name === 'AbortError') throw err;
       lastError = err;

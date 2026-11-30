@@ -29,8 +29,45 @@
 }
 .dark .noor-card {
   background: #1a2621;
-  border: 1px solid rgba(212, 179, 114, 0.16);
+  border: 1px solid rgba(212, 179, 114, 0.18);
   box-shadow: 0 16px 34px -14px rgba(5, 10, 8, 0.65);
+}
+
+.noor-panel-subtle {
+  background: #faf5ea;
+  border: 1px solid #e7dac2;
+}
+.dark .noor-panel-subtle {
+  background: #202f28;
+  border: 1px solid rgba(212, 179, 114, 0.16);
+}
+
+.noor-input {
+  background: #faf6ec;
+  border: 1px solid #dfd0b4;
+  color: #223b2f;
+}
+.noor-input::placeholder {
+  color: #8b8678;
+}
+.noor-input:focus {
+  background: #fffdf9;
+  border-color: #345746;
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(52, 87, 70, 0.16);
+}
+.dark .noor-input {
+  background: #15201b;
+  border: 1px solid rgba(212, 179, 114, 0.24);
+  color: #f4efe4;
+}
+.dark .noor-input::placeholder {
+  color: #7c8a80;
+}
+.dark .noor-input:focus {
+  background: #1a2822;
+  border-color: #d7b16a;
+  box-shadow: 0 0 0 3px rgba(215, 177, 106, 0.18);
 }
 
 .noor-hero {

@@ -1,10 +1,32 @@
-import JSZip from 'jszip';
 import { CATEGORIES, buildModelChain, buildSystemPrompt, parseGlossary } from './presets.js';
-import { runRuleEngine } from './rules.js';
 import { proofreadBatchWithGemini } from './gemini.js';
+import { findProtectedSpans, overlapsProtectedSpan } from './thaiSegmenter.js';
+import {
+  W_NS,
+  XML_NS,
+  analyzeDocumentStructure,
+  applyStructureTransformations,
+  cloneRunProperties,
+  coalesceParagraphRuns,
+  collectParagraphTextEntries,
+  createWElement,
+  extractStylesMap,
+  getParagraphText,
+  parseXmlStrict,
+  serializeXmlWithDecl,
+} from './structureEngine.js';
+import {
+  extractXmlInWorker,
+  repackDocxInWorker,
+  runLocalAnalysisInWorker,
+} from './workerClient.js';
+import {
+  buildDocFingerprint,
+  clearCheckpoint,
+  getCheckpoint,
+  saveCheckpoint,
+} from './checkpointStore.js';
 
-const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-const XML_NS = 'http://www.w3.org/XML/1998/namespace';
 const CT_NS = 'http://schemas.openxmlformats.org/package/2006/content-types';
 const REL_NS = 'http://schemas.openxmlformats.org/package/2006/relationships';
 
@@ -20,71 +42,63 @@ const MAX_PARAGRAPHS_PER_BATCH = 15;
 const MAX_CHARS_PER_BATCH = 6000;
 const BATCH_CONCURRENCY = 3;
 
+function yieldToEventLoop() {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function getPartLabel(partPath) {
+  if (partPath === 'word/document.xml') return 'เนื้อหาหลัก';
+  if (/header/i.test(partPath)) return 'หัวกระดาษ';
+  if (/footer/i.test(partPath)) return 'ท้ายกระดาษ';
+  if (/footnotes/i.test(partPath)) return 'เชิงอรรถ';
+  if (/endnotes/i.test(partPath)) return 'อ้างอิงท้ายเรื่อง';
+  return partPath;
+}
+
+function shouldSendParagraphToAi(text) {
+  const trimmed = (text || '').trim();
+  if (trimmed.length < 3) return false;
+  // Skip pure numbers, dates/codes, or punctuation-only lines to save 30-60% AI tokens
+  if (/^[\d\s.,:/\-–—()%฿$€£+*#=_]+$/.test(trimmed)) return false;
+  return /[ก-๛A-Za-z]/.test(trimmed);
+}
+
 /**
- * Collect editable text nodes (<w:t>) inside a paragraph (<w:p>),
- * skipping deleted text (<w:del>), field instructions (<w:instrText>),
- * and nested paragraphs (e.g., inside textboxes).
+ * Group paragraphs into section-aware batches so headings keep contextual continuity
+ * and read-only `prevContext` helps AI handle cross-paragraph pronouns/register.
  */
-function collectParagraphTextNodes(pNode) {
-  const entries = [];
-
-  function walk(node) {
-    for (let child = node.firstChild; child; child = child.nextSibling) {
-      if (child.nodeType !== 1) continue; // Element only
-      const ln = child.localName;
-      const ns = child.namespaceURI;
-
-      if (ns === W_NS) {
-        // Do not descend into nested paragraphs, deletions, or complex field codes
-        if (ln === 'p' || ln === 'del' || ln === 'instrText' || ln === 'fldSimple') {
-          continue;
-        }
-        if (ln === 'r') {
-          // Collect direct <w:t> children of this <w:r>
-          for (let rChild = child.firstChild; rChild; rChild = rChild.nextSibling) {
-            if (rChild.nodeType === 1 && rChild.namespaceURI === W_NS && rChild.localName === 't') {
-              const text = rChild.textContent || '';
-              if (text.length > 0) {
-                entries.push({ run: child, tNode: rChild, text });
-              }
-            }
-          }
-          continue;
-        }
-      }
-
-      walk(child);
-    }
-  }
-
-  walk(pNode);
-  return entries;
-}
-
-function getParagraphText(pNode) {
-  return collectParagraphTextNodes(pNode)
-    .map((e) => e.text)
-    .join('');
-}
-
-function buildBatches(paragraphs) {
+export function buildSectionAwareBatches(paragraphs) {
+  const aiCandidates = paragraphs.filter((p) => shouldSendParagraphToAi(p.text));
   const batches = [];
   let current = [];
   let currentChars = 0;
+  let lastSection = '';
 
-  for (const para of paragraphs) {
+  for (let i = 0; i < aiCandidates.length; i++) {
+    const para = aiCandidates[i];
     const len = para.text.length;
+    const sectionChanged =
+      current.length >= 6 && para.sectionPath && para.sectionPath !== lastSection;
     const exceedsCount = current.length >= MAX_PARAGRAPHS_PER_BATCH;
     const exceedsChars = current.length > 0 && currentChars + len > MAX_CHARS_PER_BATCH;
 
-    if (exceedsCount || exceedsChars) {
+    if (exceedsCount || exceedsChars || sectionChanged) {
       batches.push(current);
       current = [];
       currentChars = 0;
     }
 
-    current.push(para);
+    const enriched = {
+      id: para.id,
+      text: para.text,
+      sectionPath: para.sectionPath || '',
+      prevContext:
+        current.length === 0 && i > 0 ? aiCandidates[i - 1].text.slice(-180) : undefined,
+    };
+
+    current.push(enriched);
     currentChars += len;
+    lastSection = para.sectionPath || lastSection;
   }
 
   if (current.length > 0) {
@@ -94,39 +108,64 @@ function buildBatches(paragraphs) {
   return batches;
 }
 
-function overlapsGlossaryTerm(original, glossaryList) {
-  if (!glossaryList || glossaryList.length === 0) return false;
-  for (const term of glossaryList) {
-    if (term && original.includes(term)) return true;
+/**
+ * Resolve the exact character `[start, end]` span of a suggestion inside `paragraphText`
+ * using exact offset, contextBefore/contextAfter anchors, or fallback indexOf.
+ */
+function resolveSuggestionSpan(paragraphText, sug, usedRanges = []) {
+  const overlapsExisting = (start, end) => usedRanges.some(([s, e]) => start < e && end > s);
+
+  if (
+    typeof sug.offset === 'number' &&
+    sug.offset >= 0 &&
+    paragraphText.slice(sug.offset, sug.offset + sug.original.length) === sug.original &&
+    !overlapsExisting(sug.offset, sug.offset + sug.original.length)
+  ) {
+    return { start: sug.offset, end: sug.offset + sug.original.length };
   }
-  return false;
+
+  const candidates = [];
+  let searchFrom = 0;
+  while (searchFrom <= paragraphText.length) {
+    const idx = paragraphText.indexOf(sug.original, searchFrom);
+    if (idx === -1) break;
+    const end = idx + sug.original.length;
+    if (!overlapsExisting(idx, end)) {
+      let score = 0;
+      if (sug.contextBefore && paragraphText.slice(Math.max(0, idx - 24), idx).endsWith(sug.contextBefore)) {
+        score += 2;
+      }
+      if (sug.contextAfter && paragraphText.slice(end, end + 24).startsWith(sug.contextAfter)) {
+        score += 2;
+      }
+      candidates.push({ start: idx, end, score });
+    }
+    searchFrom = idx + 1;
+  }
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => b.score - a.score || a.start - b.start);
+  return { start: candidates[0].start, end: candidates[0].end };
 }
 
 /**
- * Step 1: Analyze a .docx file using local Rule Engine and Gemini API in batches.
- *
- * @param {File|ArrayBuffer} input
- * @param {object} options
- * @param {string} options.apiKey
- * @param {string} options.preset
- * @param {string} options.model
- * @param {string} options.thinkingLevel
- * @param {string} options.glossary
- * @param {boolean} options.enableRuleEngine
- * @param {string} [options.fileName]
- * @param {function} [options.onProgress]
- * @param {AbortSignal} [options.signal]
+ * Step 1: Analyze a `.docx` file using selective `fflate` extraction (Web Worker),
+ * run coalescing, Thai word segmentation, WTT 2.0 normalization, Rule Engine,
+ * OOXML structure diagnostics, and optional AI proofreading with IndexedDB resume.
  */
-export async function analyzeDocx(input, options) {
+export async function analyzeDocx(input, options = {}) {
   const {
-    apiKey,
+    apiKey = '',
     openRouterApiKey = '',
+    analysisMode = 'full_ai', // 'full_ai' | 'local_only'
     preset = 'official',
     toneStyle = 'human',
     model = 'gemini-4-neon',
     thinkingLevel = 'medium',
     glossary = '',
     enableRuleEngine = true,
+    enableConsistencyCheck = true,
+    resumeFromCheckpoint = true,
     onProgress,
     signal,
   } = options;
@@ -137,174 +176,317 @@ export async function analyzeDocx(input, options) {
     }
   };
 
-  emitProgress(5, 'กำลังแตกไฟล์ .docx และอ่านโครงสร้างเอกสาร...');
+  emitProgress(5, 'กำลังแตกไฟล์ .docx แบบคัดกรองเฉพาะ XML (ข้ามรูปภาพขนาดใหญ่)...');
 
-  const fileName = options.fileName || (input instanceof File ? input.name : 'document.docx');
+  const isFileObj = typeof File !== 'undefined' && input instanceof File;
+  const fileName = options.fileName || (isFileObj ? input.name : 'document.docx');
+  const fileSize = options.fileSize || (isFileObj ? input.size : input.byteLength || 0);
+  const lastModified = options.lastModified || (isFileObj ? input.lastModified : 0);
+
   const arrayBuffer = input instanceof ArrayBuffer ? input : await input.arrayBuffer();
+  const uint8 = new Uint8Array(arrayBuffer);
 
-  const zip = await JSZip.loadAsync(arrayBuffer);
-  const docXmlFile = zip.file('word/document.xml');
-  if (!docXmlFile) {
-    throw new Error('ไฟล์ .docx ไม่สมบูรณ์ (ไม่พบ word/document.xml)');
-  }
+  const { xmlParts, entryStats } = await extractXmlInWorker(uint8, signal);
 
-  const docXmlText = await docXmlFile.async('string');
-  const parser = new DOMParser();
-  const xmlDoc = parser.parseFromString(docXmlText, 'application/xml');
+  emitProgress(12, 'กำลังวิเคราะห์โครงสร้างหัวข้อ ตาราง และรวบรวมย่อหน้า...');
 
-  const parseError = xmlDoc.getElementsByTagName('parsererror')[0];
-  if (parseError) {
-    throw new Error('ไม่สามารถอ่านโครงสร้าง XML ของไฟล์ .docx ได้');
-  }
+  const stylesMap = extractStylesMap(xmlParts['word/styles.xml']);
+  const partDocs = new Map();
+  const orderedPartPaths = Object.keys(xmlParts).sort((a, b) => {
+    if (a === 'word/document.xml') return -1;
+    if (b === 'word/document.xml') return 1;
+    return a.localeCompare(b);
+  });
 
-  const pNodes = Array.from(xmlDoc.getElementsByTagNameNS(W_NS, 'p'));
   const paragraphs = [];
 
-  pNodes.forEach((pNode, pIndex) => {
-    const text = getParagraphText(pNode);
-    if (text.trim().length > 0) {
+  for (const partPath of orderedPartPaths) {
+    if (!/^word\/(?:document|header\d+|footer\d+|footnotes|endnotes)\.xml$/i.test(partPath)) {
+      continue;
+    }
+    const xmlDoc = parseXmlStrict(xmlParts[partPath], partPath);
+    partDocs.set(partPath, xmlDoc);
+
+    const pNodes = Array.from(xmlDoc.getElementsByTagNameNS(W_NS, 'p'));
+    const headingStack = [];
+
+    for (let pIndex = 0; pIndex < pNodes.length; pIndex++) {
+      if (pIndex > 0 && pIndex % 250 === 0) {
+        await yieldToEventLoop();
+        if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      }
+
+      const pNode = pNodes[pIndex];
+      coalesceParagraphRuns(pNode);
+      const text = getParagraphText(pNode);
+      if (text.trim().length === 0) continue;
+
+      let sectionPath = getPartLabel(partPath);
+      if (partPath === 'word/document.xml') {
+        const pPr = Array.from(pNode.childNodes).find(
+          (c) => c.nodeType === 1 && c.namespaceURI === W_NS && c.localName === 'pPr'
+        );
+        const pStyle = pPr
+          ? Array.from(pPr.childNodes).find(
+              (c) => c.nodeType === 1 && c.namespaceURI === W_NS && c.localName === 'pStyle'
+            )
+          : null;
+        const styleId = pStyle?.getAttributeNS(W_NS, 'val') || pStyle?.getAttribute('w:val') || '';
+        const styleInfo = styleId ? stylesMap.get(styleId) : null;
+        if (styleInfo?.headingLevel > 0) {
+          headingStack.length = Math.max(0, styleInfo.headingLevel - 1);
+          headingStack[styleInfo.headingLevel - 1] = text.trim().slice(0, 60);
+        }
+        sectionPath = headingStack.filter(Boolean).join(' > ') || 'เนื้อหาหลัก';
+      }
+
       paragraphs.push({
         id: `p${paragraphs.length}`,
+        partPath,
+        partLabel: getPartLabel(partPath),
         paragraphIndex: pIndex,
+        sectionPath,
         text,
       });
     }
-  });
+  }
 
   if (paragraphs.length === 0) {
     throw new Error('ไม่พบข้อความภาษาไทยหรือเนื้อหาในเอกสารนี้');
   }
 
+  const structureReport = analyzeDocumentStructure(partDocs, stylesMap);
   const glossaryList = parseGlossary(glossary);
   const paraMap = new Map(paragraphs.map((p) => [p.id, p]));
 
-  // 1. Local Rule Engine
-  let ruleSuggestions = [];
-  if (enableRuleEngine) {
-    emitProgress(12, 'กำลังรัน Rule Engine ตรวจรูปแบบและวรรคตอนเบื้องต้น...', `${paragraphs.length} ย่อหน้า`);
-    ruleSuggestions = runRuleEngine(paragraphs, glossaryList);
-  }
-
-  // 2. Gemini API Batch Processing (max 15 paragraphs / 6,000 chars, concurrency = 3)
-  const batches = buildBatches(paragraphs);
-  const systemPrompt = buildSystemPrompt(preset, glossaryList, toneStyle);
-  const aiSuggestions = [];
-
-  const hasGeminiKey = Boolean(apiKey && apiKey.trim());
-  const hasOpenRouterKey = Boolean(openRouterApiKey && openRouterApiKey.trim());
-
-  const failoverState = {
-    chain: buildModelChain(model, { hasGeminiKey, hasOpenRouterKey }),
-    currentIndex: 0,
-  };
-  const fallbackEvents = [];
-  const usedModels = new Set();
-
-  const initialModelName = failoverState.chain[0]?.model || model;
+  // 1. Local Thai Word Segmentation + WTT 2.0 Normalizer + Rule Engine + Consistency Audit (Worker)
   emitProgress(
-    18,
-    `กำลังส่งตรวจผ่าน ${initialModelName} (ทั้งหมด ${batches.length} ชุด)...`,
-    `0 / ${batches.length} ชุด`
+    20,
+    'กำลังตัดคำภาษาไทย ตรวจลำดับสระ/วรรณยุกต์ และรัน Rule Engine ใน Worker...',
+    `${paragraphs.length} ย่อหน้า`
   );
 
-  let completedBatches = 0;
-  let nextBatchIdx = 0;
+  const localAnalysis = await runLocalAnalysisInWorker(
+    {
+      paragraphs: paragraphs.map((p) => ({
+        id: p.id,
+        paragraphIndex: p.paragraphIndex,
+        partPath: p.partPath,
+        text: p.text,
+      })),
+      glossaryList,
+      enableRuleEngine,
+      enableConsistencyCheck,
+    },
+    signal
+  );
 
-  async function worker() {
-    while (nextBatchIdx < batches.length) {
-      if (signal?.aborted) {
-        throw new DOMException('Aborted', 'AbortError');
+  const localSuggestions = localAnalysis.suggestions || [];
+  const segmentationStats = localAnalysis.segmentationStats || {
+    totalWords: 0,
+    totalThaiWords: 0,
+    protectedMatches: 0,
+  };
+
+  let aiSuggestions = [];
+  const fallbackEvents = [];
+  const usedModels = new Set();
+  const batches = analysisMode === 'full_ai' ? buildSectionAwareBatches(paragraphs) : [];
+  const docFingerprint = buildDocFingerprint({
+    fileName,
+    fileSize,
+    lastModified,
+    preset,
+    toneStyle,
+  });
+
+  if (analysisMode === 'full_ai' && batches.length > 0) {
+    const hasGeminiKey = Boolean(apiKey && apiKey.trim());
+    const hasOpenRouterKey = Boolean(openRouterApiKey && openRouterApiKey.trim());
+    if (!hasGeminiKey && !hasOpenRouterKey) {
+      throw new Error('กรุณากรอก Gemini API Key หรือ OpenRouter API Key หรือสลับเป็นโหมด "ในเครื่องเท่านั้น"');
+    }
+
+    let completedBatchIndices = new Set();
+    if (resumeFromCheckpoint) {
+      const saved = await getCheckpoint(docFingerprint);
+      if (saved && saved.totalBatches === batches.length && Array.isArray(saved.completedBatchIndices)) {
+        completedBatchIndices = new Set(saved.completedBatchIndices);
+        aiSuggestions = Array.isArray(saved.aiSuggestions) ? [...saved.aiSuggestions] : [];
+        (saved.usedModels || []).forEach((m) => usedModels.add(m));
+        (saved.fallbackEvents || []).forEach((ev) => fallbackEvents.push(ev));
       }
-      const batchIndex = nextBatchIdx++;
-      const batch = batches[batchIndex];
+    } else {
+      await clearCheckpoint(docFingerprint);
+    }
 
-      const { results: batchResults, usedModel } = await proofreadBatchWithGemini({
-        apiKey,
-        openRouterApiKey,
-        model,
-        thinkingLevel,
-        systemPrompt,
-        paragraphs: batch,
-        failoverState,
-        onModelSwitch: ({ fromModel, toModel, reason }) => {
-          fallbackEvents.push({ fromModel, toModel, reason });
-          const percent = 18 + (completedBatches / batches.length) * 76;
+    const systemPrompt = buildSystemPrompt(preset, glossaryList, toneStyle);
+    const failoverState = {
+      chain: buildModelChain(model, { hasGeminiKey, hasOpenRouterKey }),
+      currentIndex: 0,
+    };
+
+    const remainingIndices = [];
+    for (let i = 0; i < batches.length; i++) {
+      if (!completedBatchIndices.has(i)) remainingIndices.push(i);
+    }
+
+    const initialModelName = failoverState.chain[0]?.model || model;
+    let completedBatches = completedBatchIndices.size;
+
+    if (remainingIndices.length > 0) {
+      emitProgress(
+        26 + (completedBatches / batches.length) * 68,
+        `กำลังตรวจผ่าน ${initialModelName} (${remainingIndices.length} ชุดที่เหลือจาก ${batches.length} ชุด)...`,
+        `${completedBatches} / ${batches.length} ชุด`
+      );
+
+      let cursor = 0;
+
+      async function worker() {
+        while (cursor < remainingIndices.length) {
+          if (signal?.aborted) {
+            throw new DOMException('Aborted', 'AbortError');
+          }
+          const batchIndex = remainingIndices[cursor++];
+          const batch = batches[batchIndex];
+
+          const { results: batchResults, usedModel } = await proofreadBatchWithGemini({
+            apiKey,
+            openRouterApiKey,
+            model,
+            thinkingLevel,
+            systemPrompt,
+            paragraphs: batch,
+            failoverState,
+            onModelSwitch: ({ fromModel, toModel, reason }) => {
+              fallbackEvents.push({ fromModel, toModel, reason });
+              const percent = 26 + (completedBatches / batches.length) * 68;
+              emitProgress(
+                percent,
+                `สลับไปใช้โมเดลสำรอง ${toModel} อัตโนมัติ`,
+                `${fromModel} (${reason}) → ใช้ ${toModel}`
+              );
+            },
+            signal,
+          });
+
+          usedModels.add(usedModel);
+          aiSuggestions.push(...batchResults);
+          completedBatchIndices.add(batchIndex);
+          completedBatches += 1;
+
+          await saveCheckpoint({
+            docFingerprint,
+            fileName,
+            totalBatches: batches.length,
+            completedBatchIndices: Array.from(completedBatchIndices),
+            aiSuggestions,
+            usedModels: Array.from(usedModels),
+            fallbackEvents,
+          });
+
+          const percent = 26 + (completedBatches / batches.length) * 68;
+          const activeModel = failoverState.chain[failoverState.currentIndex]?.model || usedModel;
           emitProgress(
             percent,
-            `สลับไปใช้โมเดลสำรอง ${toModel} อัตโนมัติ`,
-            `${fromModel} ${reason} → ใช้ ${toModel} แทน`
+            `กำลังตรวจเอกสารด้วย ${activeModel}...`,
+            `เสร็จแล้ว ${completedBatches} / ${batches.length} ชุด`
           );
-        },
-        signal,
-      });
+        }
+      }
 
-      usedModels.add(usedModel);
-      aiSuggestions.push(...batchResults);
-      completedBatches += 1;
-
-      const percent = 18 + (completedBatches / batches.length) * 76;
-      const activeModel = failoverState.chain[failoverState.currentIndex]?.model || usedModel;
-      emitProgress(
-        percent,
-        `กำลังตรวจสอบเอกสารด้วย ${activeModel}...`,
-        `เสร็จแล้ว ${completedBatches} / ${batches.length} ชุด`
-      );
+      const workerCount = Math.min(BATCH_CONCURRENCY, remainingIndices.length);
+      await Promise.all(Array.from({ length: workerCount }, () => worker()));
     }
+
+    await clearCheckpoint(docFingerprint);
   }
 
-  const workerCount = Math.min(BATCH_CONCURRENCY, batches.length);
-  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  emitProgress(96, 'กำลังจัดเรียงและตรวจสอบความถูกต้องของข้อเสนอแนะทั้งหมด...');
 
-  emitProgress(96, 'กำลังรวบรวมและตรวจสอบความถูกต้องของรายการแก้ไข...');
-
-  // Merge & deduplicate suggestions (Rule Engine first, then AI)
+  // Merge & deduplicate by resolved exact character span [start, end]
   const merged = [];
   const seenKeys = new Set();
+  const protectedCache = new Map();
   let uidCounter = 1;
 
-  for (const item of [...ruleSuggestions, ...aiSuggestions]) {
+  for (const item of [...localSuggestions, ...aiSuggestions]) {
     const para = paraMap.get(item.id);
     if (!para) continue;
-    if (!item.original || item.original === item.replacement) continue;
-    if (!para.text.includes(item.original)) continue;
-    if (overlapsGlossaryTerm(item.original, glossaryList)) continue;
+    if (item.original === undefined || item.original === null || item.original === item.replacement) {
+      continue;
+    }
 
-    const dedupKey = `${para.id}::${item.offset ?? 'any'}::${item.original}::${item.replacement}`;
+    const span = resolveSuggestionSpan(para.text, item);
+    if (!span) continue;
+
+    const isNameWarning = item.source === 'name_consistency';
+
+    if (!protectedCache.has(para.id)) {
+      protectedCache.set(para.id, findProtectedSpans(para.text, glossaryList));
+    }
+    const protectedSpans = protectedCache.get(para.id);
+    if (!isNameWarning && overlapsProtectedSpan(span.start, span.end, protectedSpans)) continue;
+
+    const dedupKey = `${para.id}::${span.start}::${span.end}::${item.original}::${item.replacement}`;
     if (seenKeys.has(dedupKey)) continue;
     seenKeys.add(dedupKey);
+
+    const contextBefore =
+      item.contextBefore ?? para.text.slice(Math.max(0, span.start - 24), span.start);
+    const contextAfter =
+      item.contextAfter ?? para.text.slice(span.end, Math.min(para.text.length, span.end + 24));
 
     merged.push({
       uid: `sug_${uidCounter++}`,
       id: para.id,
+      partPath: para.partPath,
+      partLabel: para.partLabel,
       paragraphIndex: para.paragraphIndex,
       paragraphText: para.text,
-      offset: typeof item.offset === 'number' ? item.offset : undefined,
+      sectionPath: para.sectionPath,
+      offset: span.start,
+      contextBefore,
+      contextAfter,
       original: item.original,
       replacement: item.replacement,
       category: CATEGORIES[item.category] ? item.category : 'spelling',
       reason: item.reason,
       source: item.source || 'ai',
-      accepted: true,
+      provider: item.provider || null,
+      modelUsed: item.modelUsed || null,
+      isWarningOnly: Boolean(item.isWarningOnly || isNameWarning),
+      accepted: isNameWarning ? false : item.accepted !== false,
     });
   }
 
-  // Sort by document order (paragraphIndex, then character offset in paragraph)
   merged.sort((a, b) => {
+    if (a.partPath !== b.partPath) {
+      if (a.partPath === 'word/document.xml') return -1;
+      if (b.partPath === 'word/document.xml') return 1;
+      return a.partPath.localeCompare(b.partPath);
+    }
     if (a.paragraphIndex !== b.paragraphIndex) {
       return a.paragraphIndex - b.paragraphIndex;
     }
-    const offA = typeof a.offset === 'number' ? a.offset : a.paragraphText.indexOf(a.original);
-    const offB = typeof b.offset === 'number' ? b.offset : b.paragraphText.indexOf(b.original);
-    return offA - offB;
+    return a.offset - b.offset;
   });
 
   emitProgress(100, 'ตรวจสอบเอกสารเสร็จสมบูรณ์!', `พบข้อเสนอแนะทั้งหมด ${merged.length} รายการ`);
 
   return {
     fileName,
-    arrayBuffer,
+    fileSize,
+    docFingerprint,
+    analysisMode,
+    sourceFile: isFileObj ? input : null,
+    arrayBuffer: isFileObj ? null : arrayBuffer,
     totalParagraphs: paragraphs.length,
     totalBatches: batches.length,
+    entryStats,
+    segmentationStats,
+    structureReport,
     usedModels: Array.from(usedModels),
     fallbackEvents,
     suggestions: merged,
@@ -312,41 +494,9 @@ export async function analyzeDocx(input, options) {
 }
 
 // ============================================================================
-// Step 2: XML-level DOCX Export (Track Changes / Highlight + Word Comments)
+// Step 2: XML-level DOCX Export (Track Changes / Highlight + Word Comments + Structure)
 // ============================================================================
 
-function serializeXmlWithDecl(serializer, doc) {
-  const xml = serializer.serializeToString(doc);
-  if (xml.startsWith('<?xml')) return xml;
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${xml}`;
-}
-
-function createWElement(doc, tagName, attrs = {}) {
-  const el = doc.createElementNS(W_NS, `w:${tagName}`);
-  for (const [key, val] of Object.entries(attrs)) {
-    if (key === 'xml:space') {
-      el.setAttributeNS(XML_NS, 'xml:space', val);
-    } else {
-      el.setAttributeNS(W_NS, `w:${key}`, String(val));
-    }
-  }
-  return el;
-}
-
-function cloneRunProperties(doc, runNode) {
-  for (let child = runNode.firstChild; child; child = child.nextSibling) {
-    if (child.nodeType === 1 && child.namespaceURI === W_NS && child.localName === 'rPr') {
-      return child.cloneNode(true);
-    }
-  }
-  return null;
-}
-
-/**
- * Split a <w:r> containing a single text node at character offset `charOffset`
- * into two sibling <w:r> elements preserving <w:rPr>.
- * Returns the newly created right-hand <w:r> (and its <w:t>).
- */
 function splitRunAtOffset(doc, run, tNode, charOffset) {
   const fullText = tNode.textContent || '';
   if (charOffset <= 0 || charOffset >= fullText.length) {
@@ -360,7 +510,7 @@ function splitRunAtOffset(doc, run, tNode, charOffset) {
   tNode.setAttributeNS(XML_NS, 'xml:space', 'preserve');
 
   const newRun = createWElement(doc, 'r');
-  const rPrClone = cloneRunProperties(doc, run);
+  const rPrClone = cloneRunProperties(run);
   if (rPrClone) {
     newRun.appendChild(rPrClone);
   }
@@ -372,79 +522,44 @@ function splitRunAtOffset(doc, run, tNode, charOffset) {
   return { run: newRun, tNode: newT };
 }
 
-/**
- * Normalize runs that contain multiple <w:t> children into single-<w:t> runs
- * so splitting logic is always clean and deterministic.
- */
-function normalizeMultiTextRuns(doc, pNode) {
+function normalizeMixedRuns(doc, pNode) {
   const runs = Array.from(pNode.getElementsByTagNameNS(W_NS, 'r'));
   for (const run of runs) {
-    const tNodes = [];
+    const contentNodes = [];
     for (let c = run.firstChild; c; c = c.nextSibling) {
-      if (c.nodeType === 1 && c.namespaceURI === W_NS && c.localName === 't') {
-        tNodes.push(c);
-      }
+      if (c.nodeType !== 1) continue;
+      if (c.namespaceURI === W_NS && c.localName === 'rPr') continue;
+      contentNodes.push(c);
     }
-    if (tNodes.length <= 1) continue;
+    if (contentNodes.length <= 1) continue;
 
-    // Split each extra <w:t> into its own sibling <w:r> with cloned <w:rPr>
+    // Isolate every <w:t>, <w:tab/>, <w:br/>, <w:cr/> into its own <w:r> so edits never swallow tabs/breaks
     let anchor = run;
-    for (let i = 1; i < tNodes.length; i++) {
-      const extraT = tNodes[i];
+    for (let i = 1; i < contentNodes.length; i++) {
+      const extraNode = contentNodes[i];
       const newRun = createWElement(doc, 'r');
-      const rPrClone = cloneRunProperties(doc, run);
+      const rPrClone = cloneRunProperties(run);
       if (rPrClone) newRun.appendChild(rPrClone);
-      run.removeChild(extraT);
-      newRun.appendChild(extraT);
+      run.removeChild(extraNode);
+      newRun.appendChild(extraNode);
       anchor.parentNode.insertBefore(newRun, anchor.nextSibling);
       anchor = newRun;
     }
   }
 }
 
-/**
- * Resolve non-overlapping edit spans in a paragraph.
- */
 function resolveEditSpans(paragraphText, paraSuggestions) {
   const spans = [];
   const usedRanges = [];
 
-  const overlapsExisting = (start, end) =>
-    usedRanges.some(([s, e]) => start < e && end > s);
-
   for (const sug of paraSuggestions) {
-    let foundIdx = -1;
-
-    // Prefer exact offset when provided (e.g. from Rule Engine)
-    if (
-      typeof sug.offset === 'number' &&
-      sug.offset >= 0 &&
-      paragraphText.slice(sug.offset, sug.offset + sug.original.length) === sug.original &&
-      !overlapsExisting(sug.offset, sug.offset + sug.original.length)
-    ) {
-      foundIdx = sug.offset;
-    } else {
-      let searchFrom = 0;
-      while (searchFrom <= paragraphText.length) {
-        const idx = paragraphText.indexOf(sug.original, searchFrom);
-        if (idx === -1) break;
-        const end = idx + sug.original.length;
-        if (!overlapsExisting(idx, end)) {
-          foundIdx = idx;
-          break;
-        }
-        searchFrom = idx + 1;
-      }
-    }
-
-    if (foundIdx !== -1) {
-      const end = foundIdx + sug.original.length;
-      usedRanges.push([foundIdx, end]);
-      spans.push({ start: foundIdx, end, suggestion: sug });
+    const resolved = resolveSuggestionSpan(paragraphText, sug, usedRanges);
+    if (resolved) {
+      usedRanges.push([resolved.start, resolved.end]);
+      spans.push({ start: resolved.start, end: resolved.end, suggestion: sug });
     }
   }
 
-  // Apply from end of paragraph to start so offsets never shift for earlier edits
   spans.sort((a, b) => b.start - a.start);
   return spans;
 }
@@ -454,7 +569,10 @@ function getMaxId(doc, localNames) {
   for (const name of localNames) {
     const els = doc.getElementsByTagNameNS(W_NS, name);
     for (let i = 0; i < els.length; i++) {
-      const raw = els[i].getAttributeNS(W_NS, 'id') || els[i].getAttribute('w:id') || els[i].getAttribute('id');
+      const raw =
+        els[i].getAttributeNS(W_NS, 'id') ||
+        els[i].getAttribute('w:id') ||
+        els[i].getAttribute('id');
       const num = Number.parseInt(raw, 10);
       if (Number.isFinite(num) && num > maxId) {
         maxId = num;
@@ -474,7 +592,14 @@ function appendWordComment(commentsDoc, commentId, suggestion, isoDate) {
   });
 
   const catInfo = CATEGORIES[suggestion.category] || CATEGORIES.spelling;
-  const sourceLabel = suggestion.source === 'rule' ? 'Rule Engine' : 'AI';
+  const sourceLabels = {
+    rule: 'Rule Engine',
+    normalizer: 'Thai Normalizer',
+    consistency: 'Consistency Audit',
+    name_consistency: 'เตือนชื่อ-นามสกุล',
+    ai: suggestion.modelUsed || 'AI',
+  };
+  const sourceLabel = sourceLabels[suggestion.source] || 'AI';
 
   const lines = [
     `[${catInfo.label} • ${sourceLabel}]`,
@@ -531,238 +656,266 @@ function ensureCommentsRelationship(relsDoc) {
 }
 
 /**
- * Step 2: Export modified .docx with accepted suggestions applied at <w:r> level,
- * preserving formatting, supporting Track Changes or Highlight mode, and adding Word Comments.
- *
- * @param {object} analysisResult
- * @param {Array} suggestions
- * @param {object} options
- * @param {'trackChanges'|'highlight'} options.mode
- * @returns {Promise<{ blob: Blob, fileName: string, appliedCount: number }>}
+ * Step 2: Export modified `.docx` with accepted suggestions applied at `<w:r>` level,
+ * optional OOXML structure optimizations, Track Changes/Highlight, and Word Comments.
  */
 export async function exportDocx(analysisResult, suggestions, options = {}) {
   const mode = options.mode === 'highlight' ? 'highlight' : 'trackChanges';
+  const structureOptions = options.structureOptions || {};
+  const glossaryList = parseGlossary(options.glossary || '');
   const accepted = suggestions.filter((s) => s.accepted);
 
-  const zip = await JSZip.loadAsync(analysisResult.arrayBuffer);
-  const docXmlText = await zip.file('word/document.xml').async('string');
+  let rawBuffer = analysisResult.arrayBuffer;
+  if (!rawBuffer && analysisResult.sourceFile) {
+    rawBuffer = await analysisResult.sourceFile.arrayBuffer();
+  }
+  if (!rawBuffer) {
+    throw new Error('ไม่พบไฟล์ต้นฉบับสำหรับส่งออก กรุณาเลือกไฟล์ใหม่อีกครั้ง');
+  }
 
-  const parser = new DOMParser();
+  const originalUint8 = new Uint8Array(rawBuffer);
+  const { xmlParts } = await extractXmlInWorker(originalUint8);
+
   const serializer = new XMLSerializer();
-  const xmlDoc = parser.parseFromString(docXmlText, 'application/xml');
+  const stylesMap = extractStylesMap(xmlParts['word/styles.xml']);
+  const stylesDoc = xmlParts['word/styles.xml']
+    ? parseXmlStrict(xmlParts['word/styles.xml'], 'word/styles.xml')
+    : null;
 
-  // Load or initialize word/comments.xml
-  const existingCommentsFile = zip.file('word/comments.xml');
   let commentsDoc;
-  if (existingCommentsFile) {
-    const commentsText = await existingCommentsFile.async('string');
-    commentsDoc = parser.parseFromString(commentsText, 'application/xml');
+  if (xmlParts['word/comments.xml']) {
+    commentsDoc = parseXmlStrict(xmlParts['word/comments.xml'], 'word/comments.xml');
   } else {
-    commentsDoc = parser.parseFromString(
+    commentsDoc = parseXmlStrict(
       `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:comments xmlns:w="${W_NS}"/>`,
-      'application/xml'
+      'word/comments.xml'
     );
   }
 
   let nextCommentId = getMaxId(commentsDoc, ['comment']) + 1;
-  let nextRevId = getMaxId(xmlDoc, ['ins', 'del']) + 1;
   const isoDate = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
 
-  // Group accepted suggestions by paragraphIndex
-  const byParagraph = new Map();
+  // Group accepted suggestions by partPath -> paragraphIndex
+  const byPart = new Map();
   for (const sug of accepted) {
-    if (!byParagraph.has(sug.paragraphIndex)) {
-      byParagraph.set(sug.paragraphIndex, []);
-    }
-    byParagraph.get(sug.paragraphIndex).push(sug);
+    const partPath = sug.partPath || 'word/document.xml';
+    if (!byPart.has(partPath)) byPart.set(partPath, new Map());
+    const pMap = byPart.get(partPath);
+    if (!pMap.has(sug.paragraphIndex)) pMap.set(sug.paragraphIndex, []);
+    pMap.get(sug.paragraphIndex).push(sug);
   }
 
-  const pNodes = Array.from(xmlDoc.getElementsByTagNameNS(W_NS, 'p'));
+  const updatedXmlParts = {};
   let appliedCount = 0;
+  let mainDocCommentsAdded = 0;
 
-  for (const [pIndex, paraSuggestions] of byParagraph.entries()) {
-    const pNode = pNodes[pIndex];
-    if (!pNode) continue;
+  const partPathsToProcess = new Set([...byPart.keys(), 'word/document.xml']);
 
-    normalizeMultiTextRuns(xmlDoc, pNode);
+  for (const partPath of partPathsToProcess) {
+    if (!xmlParts[partPath]) continue;
+    const xmlDoc = parseXmlStrict(xmlParts[partPath], partPath);
+    const isMainDoc = partPath === 'word/document.xml';
+    let nextRevId = getMaxId(xmlDoc, ['ins', 'del']) + 1;
 
-    const initialEntries = collectParagraphTextNodes(pNode);
-    const fullText = initialEntries.map((e) => e.text).join('');
-    const spans = resolveEditSpans(fullText, paraSuggestions);
+    const pNodes = Array.from(xmlDoc.getElementsByTagNameNS(W_NS, 'p'));
+    const paraMap = byPart.get(partPath);
 
-    for (const span of spans) {
-      const entries = collectParagraphTextNodes(pNode);
-      let cursor = 0;
-      const positioned = entries.map((e) => {
-        const item = { ...e, start: cursor, end: cursor + e.text.length };
-        cursor += e.text.length;
-        return item;
-      });
+    if (paraMap) {
+      for (const [pIndex, paraSuggestions] of paraMap.entries()) {
+        const pNode = pNodes[pIndex];
+        if (!pNode) continue;
 
-      const overlapping = positioned.filter(
-        (item) => item.end > span.start && item.start < span.end
-      );
-      if (overlapping.length === 0) continue;
+        coalesceParagraphRuns(pNode);
+        normalizeMixedRuns(xmlDoc, pNode);
 
-      // Split end boundary first (so start entry remains intact if start & end are in the same run)
-      const lastEntry = overlapping[overlapping.length - 1];
-      if (span.end < lastEntry.end) {
-        splitRunAtOffset(xmlDoc, lastEntry.run, lastEntry.tNode, span.end - lastEntry.start);
-      }
+        const initialEntries = collectParagraphTextEntries(pNode);
+        const fullText = initialEntries.map((e) => e.text).join('');
+        const spans = resolveEditSpans(fullText, paraSuggestions);
 
-      // Split start boundary
-      const firstEntry = overlapping[0];
-      let targetRuns;
-      if (span.start > firstEntry.start) {
-        const rightPart = splitRunAtOffset(
-          xmlDoc,
-          firstEntry.run,
-          firstEntry.tNode,
-          span.start - firstEntry.start
-        );
-        targetRuns = [rightPart.run, ...overlapping.slice(1).map((e) => e.run)];
-      } else {
-        targetRuns = overlapping.map((e) => e.run);
-      }
+        for (const span of spans) {
+          const entries = collectParagraphTextEntries(pNode);
+          let cursor = 0;
+          const positioned = entries.map((e) => {
+            const item = { ...e, start: cursor, end: cursor + e.text.length };
+            cursor += e.text.length;
+            return item;
+          });
 
-      const anchorRun = targetRuns[0];
-      const parentEl = anchorRun.parentNode;
-      if (!parentEl) continue;
+          const overlapping = positioned.filter(
+            (item) => item.kind === 'text' && item.end > span.start && item.start < span.end
+          );
+          if (overlapping.length === 0) continue;
 
-      const preservedRPr = cloneRunProperties(xmlDoc, anchorRun);
-      const commentId = nextCommentId++;
-
-      // Insert commentRangeStart before the edited content
-      const commentStart = createWElement(xmlDoc, 'commentRangeStart', { id: commentId });
-      parentEl.insertBefore(commentStart, anchorRun);
-
-      if (mode === 'trackChanges') {
-        // Build <w:del> wrapping original runs (with <w:t> converted to <w:delText>)
-        const delEl = createWElement(xmlDoc, 'del', {
-          id: nextRevId++,
-          author: AUTHOR_NAME,
-          date: isoDate,
-        });
-
-        for (const run of targetRuns) {
-          if (run.parentNode) {
-            run.parentNode.removeChild(run);
+          // Guard against mutating across different parent elements (e.g. normal run + hyperlink)
+          const firstParent = overlapping[0].run?.parentNode;
+          if (!firstParent || overlapping.some((item) => item.run?.parentNode !== firstParent)) {
+            continue;
           }
-          // Convert <w:t> to <w:delText xml:space="preserve">
-          const tNodes = Array.from(run.getElementsByTagNameNS(W_NS, 't'));
-          for (const tNode of tNodes) {
-            const delText = createWElement(xmlDoc, 'delText', { 'xml:space': 'preserve' });
-            delText.textContent = tNode.textContent;
-            tNode.parentNode.replaceChild(delText, tNode);
+
+          const lastEntry = overlapping[overlapping.length - 1];
+          if (span.end < lastEntry.end) {
+            splitRunAtOffset(xmlDoc, lastEntry.run, lastEntry.tNode, span.end - lastEntry.start);
           }
-          delEl.appendChild(run);
-        }
 
-        // Build <w:ins> containing replacement run with preserved formatting
-        const insEl = createWElement(xmlDoc, 'ins', {
-          id: nextRevId++,
-          author: AUTHOR_NAME,
-          date: isoDate,
-        });
-        const newRun = createWElement(xmlDoc, 'r');
-        if (preservedRPr) {
-          newRun.appendChild(preservedRPr);
-        }
-        const newT = createWElement(xmlDoc, 't', { 'xml:space': 'preserve' });
-        newT.textContent = span.suggestion.replacement;
-        newRun.appendChild(newT);
-        insEl.appendChild(newRun);
-
-        parentEl.insertBefore(delEl, commentStart.nextSibling);
-        parentEl.insertBefore(insEl, delEl.nextSibling);
-
-        // Insert commentRangeEnd + commentReference right after <w:ins>
-        const commentEnd = createWElement(xmlDoc, 'commentRangeEnd', { id: commentId });
-        const refRun = createWElement(xmlDoc, 'r');
-        const refRPr = createWElement(xmlDoc, 'rPr');
-        refRPr.appendChild(createWElement(xmlDoc, 'rStyle', { val: 'CommentReference' }));
-        refRun.appendChild(refRPr);
-        refRun.appendChild(createWElement(xmlDoc, 'commentReference', { id: commentId }));
-
-        parentEl.insertBefore(commentEnd, insEl.nextSibling);
-        parentEl.insertBefore(refRun, commentEnd.nextSibling);
-      } else {
-        // Highlight mode: replace matched runs with highlighted run preserving formatting
-        for (const run of targetRuns) {
-          if (run.parentNode) {
-            run.parentNode.removeChild(run);
+          const firstEntry = overlapping[0];
+          let targetRuns;
+          if (span.start > firstEntry.start) {
+            const rightPart = splitRunAtOffset(
+              xmlDoc,
+              firstEntry.run,
+              firstEntry.tNode,
+              span.start - firstEntry.start
+            );
+            if (!rightPart) continue;
+            targetRuns = [rightPart.run, ...overlapping.slice(1).map((e) => e.run)];
+          } else {
+            targetRuns = overlapping.map((e) => e.run);
           }
+
+          const anchorRun = targetRuns[0];
+          const lastTargetRun = targetRuns[targetRuns.length - 1];
+          const parentEl = anchorRun.parentNode;
+          if (!parentEl) continue;
+
+          // Capture the node immediately following the replaced runs BEFORE removing any run
+          const insertionAnchor = lastTargetRun.nextSibling;
+          const preservedRPr = cloneRunProperties(anchorRun);
+          let commentId = null;
+
+          if (isMainDoc) {
+            commentId = nextCommentId++;
+            const commentStart = createWElement(xmlDoc, 'commentRangeStart', { id: commentId });
+            parentEl.insertBefore(commentStart, anchorRun);
+          }
+
+          if (mode === 'trackChanges') {
+            const delEl = createWElement(xmlDoc, 'del', {
+              id: nextRevId++,
+              author: AUTHOR_NAME,
+              date: isoDate,
+            });
+
+            for (const run of targetRuns) {
+              if (run.parentNode) run.parentNode.removeChild(run);
+              const tNodes = Array.from(run.getElementsByTagNameNS(W_NS, 't'));
+              for (const tNode of tNodes) {
+                const delText = createWElement(xmlDoc, 'delText', { 'xml:space': 'preserve' });
+                delText.textContent = tNode.textContent;
+                tNode.parentNode.replaceChild(delText, tNode);
+              }
+              delEl.appendChild(run);
+            }
+
+            const insEl = createWElement(xmlDoc, 'ins', {
+              id: nextRevId++,
+              author: AUTHOR_NAME,
+              date: isoDate,
+            });
+            if (span.suggestion.replacement.length > 0) {
+              const newRun = createWElement(xmlDoc, 'r');
+              if (preservedRPr) newRun.appendChild(preservedRPr);
+              const newT = createWElement(xmlDoc, 't', { 'xml:space': 'preserve' });
+              newT.textContent = span.suggestion.replacement;
+              newRun.appendChild(newT);
+              insEl.appendChild(newRun);
+            }
+
+            parentEl.insertBefore(delEl, insertionAnchor);
+            parentEl.insertBefore(insEl, insertionAnchor);
+
+            if (isMainDoc && commentId !== null) {
+              const commentEnd = createWElement(xmlDoc, 'commentRangeEnd', { id: commentId });
+              const refRun = createWElement(xmlDoc, 'r');
+              const refRPr = createWElement(xmlDoc, 'rPr');
+              refRPr.appendChild(createWElement(xmlDoc, 'rStyle', { val: 'CommentReference' }));
+              refRun.appendChild(refRPr);
+              refRun.appendChild(createWElement(xmlDoc, 'commentReference', { id: commentId }));
+
+              parentEl.insertBefore(commentEnd, insertionAnchor);
+              parentEl.insertBefore(refRun, insertionAnchor);
+            }
+          } else {
+            for (const run of targetRuns) {
+              if (run.parentNode) run.parentNode.removeChild(run);
+            }
+
+            const catInfo = CATEGORIES[span.suggestion.category] || CATEGORIES.spelling;
+            const newRun = createWElement(xmlDoc, 'r');
+            const rPr = preservedRPr || createWElement(xmlDoc, 'rPr');
+
+            const oldHighlights = Array.from(rPr.getElementsByTagNameNS(W_NS, 'highlight'));
+            for (const h of oldHighlights) h.parentNode.removeChild(h);
+            rPr.appendChild(createWElement(xmlDoc, 'highlight', { val: catInfo.wordHighlight }));
+            newRun.appendChild(rPr);
+
+            const newT = createWElement(xmlDoc, 't', { 'xml:space': 'preserve' });
+            newT.textContent = span.suggestion.replacement;
+            newRun.appendChild(newT);
+
+            parentEl.insertBefore(newRun, insertionAnchor);
+
+            if (isMainDoc && commentId !== null) {
+              const commentEnd = createWElement(xmlDoc, 'commentRangeEnd', { id: commentId });
+              const refRun = createWElement(xmlDoc, 'r');
+              const refRPr = createWElement(xmlDoc, 'rPr');
+              refRPr.appendChild(createWElement(xmlDoc, 'rStyle', { val: 'CommentReference' }));
+              refRun.appendChild(refRPr);
+              refRun.appendChild(createWElement(xmlDoc, 'commentReference', { id: commentId }));
+
+              parentEl.insertBefore(commentEnd, insertionAnchor);
+              parentEl.insertBefore(refRun, insertionAnchor);
+            }
+          }
+
+          if (isMainDoc && commentId !== null) {
+            appendWordComment(commentsDoc, commentId, span.suggestion, isoDate);
+            mainDocCommentsAdded += 1;
+          }
+          appliedCount += 1;
         }
-
-        const catInfo = CATEGORIES[span.suggestion.category] || CATEGORIES.spelling;
-        const newRun = createWElement(xmlDoc, 'r');
-        const rPr = preservedRPr || createWElement(xmlDoc, 'rPr');
-
-        // Remove any existing highlight inside rPr before setting the new one
-        const oldHighlights = Array.from(rPr.getElementsByTagNameNS(W_NS, 'highlight'));
-        for (const h of oldHighlights) {
-          h.parentNode.removeChild(h);
-        }
-        rPr.appendChild(createWElement(xmlDoc, 'highlight', { val: catInfo.wordHighlight }));
-        newRun.appendChild(rPr);
-
-        const newT = createWElement(xmlDoc, 't', { 'xml:space': 'preserve' });
-        newT.textContent = span.suggestion.replacement;
-        newRun.appendChild(newT);
-
-        parentEl.insertBefore(newRun, commentStart.nextSibling);
-
-        const commentEnd = createWElement(xmlDoc, 'commentRangeEnd', { id: commentId });
-        const refRun = createWElement(xmlDoc, 'r');
-        const refRPr = createWElement(xmlDoc, 'rPr');
-        refRPr.appendChild(createWElement(xmlDoc, 'rStyle', { val: 'CommentReference' }));
-        refRun.appendChild(refRPr);
-        refRun.appendChild(createWElement(xmlDoc, 'commentReference', { id: commentId }));
-
-        parentEl.insertBefore(commentEnd, newRun.nextSibling);
-        parentEl.insertBefore(refRun, commentEnd.nextSibling);
       }
-
-      appendWordComment(commentsDoc, commentId, span.suggestion, isoDate);
-      appliedCount += 1;
     }
+
+    // Apply OOXML structural optimizations (Word wrap, keepNext, tblHeader, layout profile)
+    applyStructureTransformations(
+      xmlDoc,
+      partPath,
+      structureOptions,
+      glossaryList,
+      stylesMap,
+      stylesDoc
+    );
+
+    updatedXmlParts[partPath] = serializeXmlWithDecl(serializer, xmlDoc);
   }
 
-  // Write updated word/document.xml
-  zip.file('word/document.xml', serializeXmlWithDecl(serializer, xmlDoc));
+  if (stylesDoc && structureOptions.promotePseudoHeadings) {
+    updatedXmlParts['word/styles.xml'] = serializeXmlWithDecl(serializer, stylesDoc);
+  }
 
-  // Write word/comments.xml and register in [Content_Types].xml & word/_rels/document.xml.rels
-  if (appliedCount > 0) {
-    zip.file('word/comments.xml', serializeXmlWithDecl(serializer, commentsDoc));
+  if (mainDocCommentsAdded > 0) {
+    updatedXmlParts['word/comments.xml'] = serializeXmlWithDecl(serializer, commentsDoc);
 
-    const ctFile = zip.file('[Content_Types].xml');
-    if (ctFile) {
-      const ctText = await ctFile.async('string');
-      const ctDoc = parser.parseFromString(ctText, 'application/xml');
+    if (xmlParts['[Content_Types].xml']) {
+      const ctDoc = parseXmlStrict(xmlParts['[Content_Types].xml'], '[Content_Types].xml');
       ensureCommentsContentType(ctDoc);
-      zip.file('[Content_Types].xml', serializeXmlWithDecl(serializer, ctDoc));
+      updatedXmlParts['[Content_Types].xml'] = serializeXmlWithDecl(serializer, ctDoc);
     }
 
     const relsPath = 'word/_rels/document.xml.rels';
-    const relsFile = zip.file(relsPath);
-    let relsDoc;
-    if (relsFile) {
-      const relsText = await relsFile.async('string');
-      relsDoc = parser.parseFromString(relsText, 'application/xml');
-    } else {
-      relsDoc = parser.parseFromString(
-        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${REL_NS}"/>`,
-        'application/xml'
-      );
-    }
+    const relsDoc = xmlParts[relsPath]
+      ? parseXmlStrict(xmlParts[relsPath], relsPath)
+      : parseXmlStrict(
+          `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${REL_NS}"/>`,
+          relsPath
+        );
     ensureCommentsRelationship(relsDoc);
-    zip.file(relsPath, serializeXmlWithDecl(serializer, relsDoc));
+    updatedXmlParts[relsPath] = serializeXmlWithDecl(serializer, relsDoc);
   }
 
-  const blob = await zip.generateAsync({
-    type: 'blob',
-    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    compression: 'DEFLATE',
+  const outUint8 = await repackDocxInWorker(originalUint8, updatedXmlParts);
+  const blob = new Blob([outUint8], {
+    type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   });
 
   const baseName = (analysisResult.fileName || 'document.docx').replace(/\.docx$/i, '');
