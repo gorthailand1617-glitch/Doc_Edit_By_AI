@@ -72,6 +72,14 @@ function sanitizePrefs(rawObj) {
         typeof rawStruct.applyThaiDistribute === 'boolean'
           ? rawStruct.applyThaiDistribute
           : DEFAULT_STRUCTURE_OPTIONS.applyThaiDistribute,
+      fixJustifyGaps:
+        typeof rawStruct.fixJustifyGaps === 'boolean'
+          ? rawStruct.fixJustifyGaps
+          : DEFAULT_STRUCTURE_OPTIONS.fixJustifyGaps,
+      stripThaiInnerSpaces:
+        typeof rawStruct.stripThaiInnerSpaces === 'boolean'
+          ? rawStruct.stripThaiInnerSpaces
+          : DEFAULT_STRUCTURE_OPTIONS.stripThaiInnerSpaces,
       protectHeadingsAndTables:
         typeof rawStruct.protectHeadingsAndTables === 'boolean'
           ? rawStruct.protectHeadingsAndTables
