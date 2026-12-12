@@ -469,6 +469,34 @@ export function SettingsSidebar({
               <span>ตั้งค่าภาษาไทย (th-TH) ทุก Run เพื่อให้ Word ตัดคำถูกหลัก</span>
             </label>
 
+            <label htmlFor="opt-fix-justify-gaps" className="flex cursor-pointer items-start gap-2">
+              <input
+                id="opt-fix-justify-gaps"
+                name="fixJustifyGaps"
+                type="checkbox"
+                checked={structOpts.fixJustifyGaps}
+                onChange={(e) => onUpdateStructureOption('fixJustifyGaps', e.target.checked)}
+                className="mt-0.5 h-3.5 w-3.5 rounded accent-[#345746]"
+              />
+              <span>
+                แก้ช่องโหว่ชิดขอบภาษาไทย (แนะนำ): ใส่จุดตัดคำ + ล้างช่องว่างแปลก (NBSP/เว้นวรรคซ้ำ) +
+                ตั้งชิดขอบปกติเฉพาะย่อหน้าเนื้อหา ไม่ดึงระหว่างตัวอักษร
+              </span>
+            </label>
+
+            <label htmlFor="opt-strip-thai-spaces" className="flex cursor-pointer items-start gap-2 pl-5">
+              <input
+                id="opt-strip-thai-spaces"
+                name="stripThaiInnerSpaces"
+                type="checkbox"
+                checked={structOpts.stripThaiInnerSpaces}
+                disabled={!structOpts.fixJustifyGaps}
+                onChange={(e) => onUpdateStructureOption('stripThaiInnerSpaces', e.target.checked)}
+                className="mt-0.5 h-3.5 w-3.5 rounded accent-[#345746]"
+              />
+              <span>ลบเว้นวรรคระหว่างอักษรไทยกับไทย (ระวัง: จะลบเว้นวรรคระหว่างวลีด้วย)</span>
+            </label>
+
             <label htmlFor="opt-smart-zwsp" className="flex cursor-pointer items-start gap-2">
               <input
                 id="opt-smart-zwsp"
@@ -490,7 +518,7 @@ export function SettingsSidebar({
                 onChange={(e) => onUpdateStructureOption('applyThaiDistribute', e.target.checked)}
                 className="mt-0.5 h-3.5 w-3.5 rounded accent-[#345746]"
               />
-              <span>จัดชิดขอบแบบไทย (thaiDistribute) เฉพาะเนื้อหาย่อหน้า</span>
+              <span>จัดชิดขอบแบบไทย (thaiDistribute) — ดึงระหว่างตัวอักษร บรรทัดสั้นจะเห็นตัวอักษรห่าง</span>
             </label>
 
             <label htmlFor="opt-protect-headings" className="flex cursor-pointer items-start gap-2">
