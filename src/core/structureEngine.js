@@ -1174,6 +1174,8 @@ export function applyStructureTransformations(
     fixThaiWordWrap = true,
     injectSmartZwsp = false,
     applyThaiDistribute = false,
+    fixJustifyGaps = false,
+    stripThaiInnerSpaces = false,
     protectHeadingsAndTables = true,
     promotePseudoHeadings = false,
     alignTabColumns = true,
@@ -1199,17 +1201,25 @@ export function applyStructureTransformations(
       ? getParagraphHeadingInfo(pNode, stylesMap, text)
       : { level: 0, pseudoLevel: 0, isInTable: false };
 
-    if (fixThaiWordWrap && hasThai) {
+    if ((fixThaiWordWrap || fixJustifyGaps) && hasThai) {
       const runs = Array.from(pNode.getElementsByTagNameNS(W_NS, 'r'));
       for (const r of runs) {
         if (!getDirectChildW(r, 't') || getDirectChildW(r, 'tab') || getDirectChildW(r, 'br')) {
           continue;
         }
         setRunThaiLang(xmlDoc, r);
-        if (injectSmartZwsp && isSimpleTextRun(r)) {
+        if ((injectSmartZwsp || fixJustifyGaps) && isSimpleTextRun(r)) {
           const tNode = getDirectChildW(r, 't');
           if (tNode && /[ก-๛]/.test(tNode.textContent || '')) {
-            tNode.textContent = insertSmartThaiWordBreaks(tNode.textContent || '', glossaryList);
+            let txt = tNode.textContent || '';
+            if (fixJustifyGaps) {
+              // NBSP / word joiner / BOM ทำให้ Word ตัดบรรทัดไม่ได้ -> ล้างทิ้ง และยุบเว้นวรรคซ้ำ
+              txt = txt.replace(/\u00A0/g, ' ').replace(/[\u2060\uFEFF]/g, '').replace(/ {2,}/g, ' ');
+              if (stripThaiInnerSpaces) {
+                txt = txt.replace(/([\u0E00-\u0E7F]) (?=[\u0E00-\u0E7F])/g, '$1');
+              }
+            }
+            tNode.textContent = insertSmartThaiWordBreaks(txt, glossaryList);
             tNode.setAttributeNS(XML_NS, 'xml:space', 'preserve');
           }
         }
@@ -1240,7 +1250,7 @@ export function applyStructureTransformations(
 
     if (
       isMainDoc &&
-      applyThaiDistribute &&
+      (applyThaiDistribute || fixJustifyGaps) &&
       hasThai &&
       info.level === 0 &&
       !info.isInTable &&
@@ -1250,12 +1260,18 @@ export function applyStructureTransformations(
       const pPr = getOrCreateDirectChildW(xmlDoc, pNode, 'pPr', true);
       let jc = getDirectChildW(pPr, 'jc');
       const curJc = jc?.getAttributeNS(W_NS, 'val') || jc?.getAttribute('w:val') || '';
-      if (!curJc || curJc === 'left' || curJc === 'both' || curJc === 'start') {
+      // fixJustifyGaps => ชิดขอบปกติ (both) ซึ่งเว้นช่องไฟแค่ที่เว้นวรรค ไม่ดึงระหว่างตัวอักษร
+      // applyThaiDistribute เดิม => thaiDistribute (ดึงระหว่างตัวอักษร อาจเห็นตัวอักษรห่างในบรรทัดสั้น)
+      const targetJc = fixJustifyGaps ? 'both' : 'thaiDistribute';
+      const canChange =
+        !curJc || curJc === 'left' || curJc === 'both' || curJc === 'start' ||
+        (fixJustifyGaps && curJc === 'thaiDistribute');
+      if (canChange) {
         if (!jc) {
           jc = createWElement(xmlDoc, 'jc');
           pPr.appendChild(jc);
         }
-        jc.setAttributeNS(W_NS, 'w:val', 'thaiDistribute');
+        jc.setAttributeNS(W_NS, 'w:val', targetJc);
       }
     }
 

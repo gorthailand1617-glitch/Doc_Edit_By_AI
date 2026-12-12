@@ -106,6 +106,8 @@ export const DEFAULT_STRUCTURE_OPTIONS = {
   fixThaiWordWrap: true,
   injectSmartZwsp: false,
   applyThaiDistribute: false,
+  fixJustifyGaps: false,
+  stripThaiInnerSpaces: false,
   protectHeadingsAndTables: true,
   promotePseudoHeadings: false,
   alignTabColumns: true,
