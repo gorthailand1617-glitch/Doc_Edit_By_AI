@@ -303,6 +303,7 @@ export async function analyzeDocx(input, options = {}) {
         text: p.text,
       })),
       glossaryList,
+      preset,
       enableRuleEngine,
       enableConsistencyCheck,
     },
@@ -310,6 +311,7 @@ export async function analyzeDocx(input, options = {}) {
   );
 
   const localSuggestions = localAnalysis.suggestions || [];
+  const lessonPlanAudit = localAnalysis.lessonPlanAudit || null;
   const segmentationStats = localAnalysis.segmentationStats || {
     totalWords: 0,
     totalThaiWords: 0,
@@ -485,7 +487,7 @@ export async function analyzeDocx(input, options = {}) {
       provider: item.provider || null,
       modelUsed: item.modelUsed || null,
       isWarningOnly: Boolean(item.isWarningOnly || isNameWarning),
-      accepted: isNameWarning ? false : item.accepted !== false,
+      accepted: item.isWarningOnly || isNameWarning ? false : item.accepted !== false,
     });
   }
 
@@ -519,6 +521,7 @@ export async function analyzeDocx(input, options = {}) {
     entryStats,
     segmentationStats,
     structureReport,
+    lessonPlanAudit,
     usedModels: Array.from(usedModels),
     fallbackEvents,
     suggestions: merged,

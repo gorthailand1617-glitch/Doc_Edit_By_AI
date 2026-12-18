@@ -1,5 +1,6 @@
 import { extractDocxXmlParts, repackDocxWithUpdatedXml } from './zipEngine.js';
 import { runDocumentConsistencyAudit, runRuleEngine } from './rules.js';
+import { analyzeLessonPlanStructure, runLessonPlanRules } from './lessonPlanAnalyzer.js';
 
 let sharedWorker = null;
 let workerFailed = false;
@@ -143,15 +144,20 @@ export async function runLocalAnalysisInWorker(options, signal) {
     const {
       paragraphs = [],
       glossaryList = [],
+      preset = 'official',
       enableRuleEngine = true,
       enableConsistencyCheck = true,
     } = options || {};
     const ruleSuggestions = enableRuleEngine ? runRuleEngine(paragraphs, glossaryList) : [];
     const consistencyResult = runDocumentConsistencyAudit(paragraphs, glossaryList);
     const consistencySuggestions = enableConsistencyCheck ? consistencyResult.suggestions : [];
+    const isLessonPlan = preset === 'lesson_plan';
+    const lessonPlanSuggestions = isLessonPlan ? runLessonPlanRules(paragraphs) : [];
+    const lessonPlanAudit = isLessonPlan ? analyzeLessonPlanStructure(paragraphs) : null;
     return {
-      suggestions: [...ruleSuggestions, ...consistencySuggestions],
+      suggestions: [...ruleSuggestions, ...consistencySuggestions, ...lessonPlanSuggestions],
       segmentationStats: consistencyResult.segmentationStats,
+      lessonPlanAudit,
     };
   };
 

@@ -13,7 +13,7 @@ const RESPONSE_SCHEMA = {
       replacement: { type: 'STRING' },
       category: {
         type: 'STRING',
-        enum: ['spelling', 'grammar', 'register', 'idiom', 'format'],
+        enum: ['spelling', 'grammar', 'register', 'idiom', 'format', 'pedagogy'],
       },
       reason: { type: 'STRING' },
     },
@@ -21,7 +21,7 @@ const RESPONSE_SCHEMA = {
   },
 };
 
-const VALID_CATEGORIES = new Set(['spelling', 'grammar', 'register', 'idiom', 'format']);
+const VALID_CATEGORIES = new Set(['spelling', 'grammar', 'register', 'idiom', 'format', 'pedagogy']);
 
 function sleep(ms, signal) {
   return new Promise((resolve, reject) => {

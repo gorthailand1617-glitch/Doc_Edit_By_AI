@@ -1,5 +1,6 @@
 import { extractDocxXmlParts, repackDocxWithUpdatedXml } from '../core/zipEngine.js';
 import { runDocumentConsistencyAudit, runRuleEngine } from '../core/rules.js';
+import { analyzeLessonPlanStructure, runLessonPlanRules } from '../core/lessonPlanAnalyzer.js';
 
 self.onmessage = (event) => {
   const { id, type, payload } = event.data || {};
@@ -15,6 +16,7 @@ self.onmessage = (event) => {
       const {
         paragraphs = [],
         glossaryList = [],
+        preset = 'official',
         enableRuleEngine = true,
         enableConsistencyCheck = true,
       } = payload || {};
@@ -22,13 +24,17 @@ self.onmessage = (event) => {
       const ruleSuggestions = enableRuleEngine ? runRuleEngine(paragraphs, glossaryList) : [];
       const consistencyResult = runDocumentConsistencyAudit(paragraphs, glossaryList);
       const consistencySuggestions = enableConsistencyCheck ? consistencyResult.suggestions : [];
+      const isLessonPlan = preset === 'lesson_plan';
+      const lessonPlanSuggestions = isLessonPlan ? runLessonPlanRules(paragraphs) : [];
+      const lessonPlanAudit = isLessonPlan ? analyzeLessonPlanStructure(paragraphs) : null;
 
       self.postMessage({
         id,
         ok: true,
         result: {
-          suggestions: [...ruleSuggestions, ...consistencySuggestions],
+          suggestions: [...ruleSuggestions, ...consistencySuggestions, ...lessonPlanSuggestions],
           segmentationStats: consistencyResult.segmentationStats,
+          lessonPlanAudit,
         },
       });
       return;

@@ -10,6 +10,7 @@ import { SettingsSidebar } from './components/SettingsSidebar.jsx';
 import { HeroBanner } from './components/HeroBanner.jsx';
 import { UploadCard } from './components/UploadCard.jsx';
 import { EmptyStateGuide } from './components/EmptyStateGuide.jsx';
+import { OpaLessonPlanPanel } from './components/OpaLessonPlanPanel.jsx';
 import { StructureOverviewPanel } from './components/StructureOverviewPanel.jsx';
 import { ReviewPanel } from './components/ReviewPanel.jsx';
 
@@ -259,6 +260,9 @@ export default function App() {
               <EmptyStateGuide />
             ) : (
               <>
+                {analysisResult.lessonPlanAudit && (
+                  <OpaLessonPlanPanel audit={analysisResult.lessonPlanAudit} />
+                )}
                 <StructureOverviewPanel
                   analysisResult={analysisResult}
                   activeSection={activeSection}

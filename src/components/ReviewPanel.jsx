@@ -58,6 +58,7 @@ function getSourceBadgeLabel(item) {
   if (item.source === 'normalizer') return 'Thai Normalizer';
   if (item.source === 'consistency') return 'Consistency Audit';
   if (item.source === 'name_consistency') return 'เตือนชื่อ-นามสกุล';
+  if (item.source === 'opa_rule') return 'เพื่อนคู่คิด OPA';
   return item.modelUsed || 'AI';
 }
 
@@ -204,7 +205,9 @@ export function ReviewPanel({
               ทั้งหมด ({categoryCounts.all})
             </button>
 
-            {Object.values(CATEGORIES).map((cat) => (
+            {Object.values(CATEGORIES)
+              .filter((cat) => cat.key !== 'pedagogy' || categoryCounts.pedagogy > 0)
+              .map((cat) => (
               <button
                 key={cat.key}
                 type="button"
