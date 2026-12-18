@@ -5,7 +5,8 @@ export function StructureOverviewPanel({
   activeSection,
   onSelectSection,
 }) {
-  const { segmentationStats, structureReport, entryStats } = analysisResult || {};
+  const { segmentationStats, structureReport, entryStats, inputKind, ocrUsed, pageCount } =
+    analysisResult || {};
   const diag = structureReport?.diagnostics || {};
   const headings = structureReport?.headings || [];
 
@@ -44,11 +45,23 @@ export function StructureOverviewPanel({
             โครงสร้างเอกสารและการตัดคำ (Structure & Segmentation)
           </h2>
         </div>
-        {entryStats?.mediaCount > 0 && (
-          <span className="rounded-full border border-[#DFD0B4] bg-[#FAF5EA] px-2.5 py-0.5 text-[11px] font-medium text-[#5E6B61] dark:border-[#D4B372]/20 dark:bg-[#22322B] dark:text-[#C8D3CA]">
-            ข้ามรูปภาพ/สื่อ {entryStats.mediaCount} ไฟล์ระหว่างวิเคราะห์
-          </span>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {inputKind === 'pdf' && (
+            <span className="rounded-full border border-[#DFD0B4] bg-[#FAF5EA] px-2.5 py-0.5 text-[11px] font-medium text-[#8B6725] dark:border-[#D4B372]/20 dark:bg-[#22322B] dark:text-[#E5C687]">
+              นำเข้าจาก PDF{pageCount ? ` (${pageCount} หน้า)` : ''} • {ocrUsed ? 'AI OCR' : 'ดึงข้อความ'}
+            </span>
+          )}
+          {inputKind === 'image' && (
+            <span className="rounded-full border border-[#DFD0B4] bg-[#FAF5EA] px-2.5 py-0.5 text-[11px] font-medium text-[#8B6725] dark:border-[#D4B372]/20 dark:bg-[#22322B] dark:text-[#E5C687]">
+              นำเข้าจากรูปภาพ • AI OCR
+            </span>
+          )}
+          {entryStats?.mediaCount > 0 && (
+            <span className="rounded-full border border-[#DFD0B4] bg-[#FAF5EA] px-2.5 py-0.5 text-[11px] font-medium text-[#5E6B61] dark:border-[#D4B372]/20 dark:bg-[#22322B] dark:text-[#C8D3CA]">
+              ข้ามรูปภาพ/สื่อ {entryStats.mediaCount} ไฟล์ระหว่างวิเคราะห์
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Metrics Grid */}

@@ -408,6 +408,399 @@ async function callSingleOpenRouterModel({
  * Call Gemini API (v1beta) with automatic failover across Gemini 4 -> Gemini 3.x
  * and optional OpenRouter cross-provider Thai models.
  */
+const OCR_RESPONSE_SCHEMA = {
+  type: 'ARRAY',
+  items: {
+    type: 'OBJECT',
+    properties: {
+      text: { type: 'STRING' },
+      headingLevel: { type: 'INTEGER' },
+    },
+    required: ['text'],
+  },
+};
+
+const OPENROUTER_VISION_MODELS = [
+  'google/gemini-2.5-flash',
+  'anthropic/claude-sonnet-4',
+  'openai/gpt-4.1-mini',
+];
+
+function parseOcrJsonResponse(rawText) {
+  if (!rawText || typeof rawText !== 'string') return [];
+  let cleaned = rawText.trim();
+  if (cleaned.startsWith('```')) {
+    cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch {
+    const startIdx = cleaned.indexOf('[');
+    const endIdx = cleaned.lastIndexOf(']');
+    if (startIdx !== -1 && endIdx > startIdx) {
+      parsed = JSON.parse(cleaned.slice(startIdx, endIdx + 1));
+    } else {
+      throw new Error('INVALID_OCR_JSON');
+    }
+  }
+
+  if (parsed && !Array.isArray(parsed) && typeof parsed === 'object') {
+    const firstArrayVal = Object.values(parsed).find((v) => Array.isArray(v));
+    if (firstArrayVal) parsed = firstArrayVal;
+  }
+
+  if (!Array.isArray(parsed)) return [];
+  return parsed
+    .filter((item) => item && typeof item.text === 'string' && item.text.trim().length > 0)
+    .map((item) => {
+      const lvl = Number.isInteger(item.headingLevel) ? item.headingLevel : 0;
+      return {
+        text: item.text.trim(),
+        headingLevel: lvl >= 1 && lvl <= 3 ? lvl : 0,
+      };
+    });
+}
+
+async function callGeminiVisionOcr({
+  apiKey,
+  model,
+  images,
+  systemPrompt,
+  userPrompt,
+  hasFallback,
+  signal,
+}) {
+  const endpoint = `${GEMINI_API_BASE}/${encodeURIComponent(model)}:generateContent`;
+  const maxRetries = hasFallback ? 1 : 2;
+
+  const userParts = [{ text: userPrompt }];
+  for (const img of images) {
+    userParts.push({
+      inline_data: {
+        mime_type: img.mimeType || 'image/jpeg',
+        data: img.base64,
+      },
+    });
+  }
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+
+    const body = {
+      systemInstruction: { parts: [{ text: systemPrompt }] },
+      contents: [{ role: 'user', parts: userParts }],
+      generationConfig: {
+        temperature: 0.1,
+        responseMimeType: 'application/json',
+        responseSchema: OCR_RESPONSE_SCHEMA,
+      },
+    };
+
+    let response;
+    try {
+      response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey.trim(),
+        },
+        body: JSON.stringify(body),
+        signal,
+      });
+    } catch (networkErr) {
+      if (networkErr.name === 'AbortError') throw networkErr;
+      if (attempt < maxRetries) {
+        await sleep(1500 * Math.pow(2, attempt), signal);
+        continue;
+      }
+      const err = new Error('ไม่สามารถเชื่อมต่อบริการ Gemini API สำหรับ OCR ได้');
+      err.canFallback = true;
+      throw err;
+    }
+
+    if (response.status === 401 || response.status === 403) {
+      const err = new Error(mapGeminiHttpError(response.status));
+      err.canFallback = true;
+      err.skipSameProvider = true;
+      throw err;
+    }
+
+    if ([429, 500, 503].includes(response.status)) {
+      if (attempt < maxRetries) {
+        await sleep(1500 * Math.pow(2, attempt), signal);
+        continue;
+      }
+      const err = new Error(mapGeminiHttpError(response.status));
+      err.canFallback = true;
+      throw err;
+    }
+
+    if (!response.ok) {
+      const err = new Error(mapGeminiHttpError(response.status));
+      err.canFallback = response.status >= 500 || response.status === 400 || response.status === 404;
+      throw err;
+    }
+
+    const data = await response.json();
+    const parts = data?.candidates?.[0]?.content?.parts || [];
+    const textPart = parts
+      .filter((p) => typeof p.text === 'string' && !p.thought)
+      .map((p) => p.text)
+      .join('');
+
+    if (!textPart) return [];
+    try {
+      return parseOcrJsonResponse(textPart);
+    } catch {
+      if (attempt < maxRetries) {
+        await sleep(1000 * Math.pow(2, attempt), signal);
+        continue;
+      }
+      const err = new Error(`โมเดล ${model} ส่งผลลัพธ์ OCR JSON ไม่สมบูรณ์`);
+      err.canFallback = true;
+      throw err;
+    }
+  }
+  return [];
+}
+
+async function callOpenRouterVisionOcr({
+  openRouterApiKey,
+  model,
+  images,
+  systemPrompt,
+  userPrompt,
+  hasFallback,
+  signal,
+}) {
+  const maxRetries = hasFallback ? 1 : 2;
+  const headers = {
+    Authorization: `Bearer ${openRouterApiKey.trim()}`,
+    'Content-Type': 'application/json',
+    'X-Title': 'Thai Docx Proofreader Pro',
+  };
+  if (typeof window !== 'undefined' && window.location?.origin?.startsWith('https://')) {
+    headers['HTTP-Referer'] = window.location.origin;
+  }
+
+  const contentParts = [
+    {
+      type: 'text',
+      text: `${userPrompt}\n\nสำคัญ: ตอบกลับเป็น JSON Array เท่านั้น เช่น [{"text":"...","headingLevel":0}]`,
+    },
+    ...images.map((img) => ({
+      type: 'image_url',
+      image_url: {
+        url: `data:${img.mimeType || 'image/jpeg'};base64,${img.base64}`,
+      },
+    })),
+  ];
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+
+    let response;
+    try {
+      response = await fetch(OPENROUTER_API_URL, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model,
+          temperature: 0.1,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: contentParts },
+          ],
+        }),
+        signal,
+      });
+    } catch (networkErr) {
+      if (networkErr.name === 'AbortError') throw networkErr;
+      if (attempt < maxRetries) {
+        await sleep(1500 * Math.pow(2, attempt), signal);
+        continue;
+      }
+      const err = new Error('ไม่สามารถเชื่อมต่อบริการ OpenRouter สำหรับ OCR ได้');
+      err.canFallback = true;
+      throw err;
+    }
+
+    if (response.status === 401 || response.status === 403 || response.status === 402) {
+      const err = new Error(mapOpenRouterHttpError(response.status));
+      err.canFallback = true;
+      err.skipSameProvider = true;
+      throw err;
+    }
+
+    if ([429, 500, 502, 503].includes(response.status)) {
+      if (attempt < maxRetries) {
+        await sleep(1500 * Math.pow(2, attempt), signal);
+        continue;
+      }
+      const err = new Error(mapOpenRouterHttpError(response.status));
+      err.canFallback = true;
+      throw err;
+    }
+
+    if (!response.ok) {
+      const err = new Error(mapOpenRouterHttpError(response.status));
+      err.canFallback = response.status >= 500 || response.status === 400 || response.status === 404;
+      throw err;
+    }
+
+    const data = await response.json();
+    const rawContent = data?.choices?.[0]?.message?.content;
+    const textPart = Array.isArray(rawContent)
+      ? rawContent.map((p) => p?.text || '').join('')
+      : typeof rawContent === 'string'
+        ? rawContent
+        : '';
+
+    if (!textPart) return [];
+    try {
+      return parseOcrJsonResponse(textPart);
+    } catch {
+      if (attempt < maxRetries) {
+        await sleep(1000 * Math.pow(2, attempt), signal);
+        continue;
+      }
+      const err = new Error(`โมเดล ${model} บน OpenRouter ส่งผลลัพธ์ OCR ไม่สมบูรณ์`);
+      err.canFallback = true;
+      throw err;
+    }
+  }
+  return [];
+}
+
+/**
+ * Extract Thai/English document paragraphs from images (scanned PDF pages or uploaded photos)
+ * using Gemini or OpenRouter Vision models without altering original spelling.
+ */
+export async function ocrImagesWithAi(
+  images,
+  {
+    apiKey = '',
+    openRouterApiKey = '',
+    model = 'gemini-4-hydrogen',
+    onProgress,
+    signal,
+  } = {}
+) {
+  if (!Array.isArray(images) || images.length === 0) return [];
+
+  const hasGeminiKey = Boolean(apiKey && apiKey.trim());
+  const hasOpenRouterKey = Boolean(openRouterApiKey && openRouterApiKey.trim());
+  if (!hasGeminiKey && !hasOpenRouterKey) {
+    throw new Error(
+      'การอ่านข้อความจากรูปภาพหรือไฟล์ PDF แบบสแกน (OCR) ต้องใช้ Gemini API Key หรือ OpenRouter API Key'
+    );
+  }
+
+  const chain = [];
+  const seen = new Set();
+  if (hasGeminiKey) {
+    for (const entry of buildModelChain(model, { hasGeminiKey: true, hasOpenRouterKey: false })) {
+      const k = `gemini:${entry.model}`;
+      if (!seen.has(k)) {
+        seen.add(k);
+        chain.push(entry);
+      }
+    }
+  }
+  if (hasOpenRouterKey) {
+    for (const m of OPENROUTER_VISION_MODELS) {
+      const k = `openrouter:${m}`;
+      if (!seen.has(k)) {
+        seen.add(k);
+        chain.push({ provider: 'openrouter', model: m });
+      }
+    }
+  }
+
+  const systemPrompt =
+    'คุณคือผู้เชี่ยวชาญด้านการถอดความเอกสารภาษาไทยและภาษาอังกฤษ (OCR) จากภาพถ่ายและเอกสารสแกน\n' +
+    'กติกา:\n' +
+    '1. ถอดข้อความทุกบรรทัดและทุกย่อหน้าตามลำดับการอ่านจริงอย่างครบถ้วน รวมถึงข้อความในตาราง\n' +
+    '2. คงตัวสะกดตามต้นฉบับในภาพทุกประการ ห้ามแก้ไขคำผิดหรือปรับสำนวนเอง เพื่อให้ระบบตรวจพิสูจน์อักษรในขั้นถัดไปสามารถตรวจจับคำผิดได้\n' +
+    '3. แบ่งแต่ละย่อหน้าเป็น 1 ออบเจ็กต์ใน JSON Array พร้อมระบุ headingLevel (0 = ย่อหน้าปกติ, 1 = หัวข้อใหญ่, 2 = หัวข้อรอง, 3 = หัวข้อย่อย)';
+
+  const allParagraphs = [];
+  const PAGES_PER_CALL = 2;
+  let chainIdx = 0;
+
+  for (let start = 0; start < images.length; start += PAGES_PER_CALL) {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    const chunk = images.slice(start, start + PAGES_PER_CALL);
+    const pageLabel =
+      images.length === 1
+        ? 'รูปภาพ'
+        : `หน้า ${start + 1}${chunk.length > 1 ? `–${start + chunk.length}` : ''} / ${images.length}`;
+
+    if (typeof onProgress === 'function') {
+      onProgress({
+        percent: Math.round(5 + ((start / images.length) * 10)),
+        message: `กำลังถอดข้อความด้วย AI OCR (${pageLabel})...`,
+        detail: `${chunk.length} ภาพ`,
+      });
+    }
+
+    const userPrompt = `ถอดข้อความจากภาพเอกสารต่อไปนี้ (${pageLabel}) เป็น JSON Array ของย่อหน้า:`;
+
+    let chunkParagraphs = null;
+    let lastError = null;
+
+    while (chainIdx < chain.length) {
+      const entry = chain[chainIdx];
+      const hasFallback = chainIdx + 1 < chain.length;
+      try {
+        chunkParagraphs =
+          entry.provider === 'openrouter'
+            ? await callOpenRouterVisionOcr({
+                openRouterApiKey,
+                model: entry.model,
+                images: chunk,
+                systemPrompt,
+                userPrompt,
+                hasFallback,
+                signal,
+              })
+            : await callGeminiVisionOcr({
+                apiKey,
+                model: entry.model,
+                images: chunk,
+                systemPrompt,
+                userPrompt,
+                hasFallback,
+                signal,
+              });
+        break;
+      } catch (err) {
+        if (err.name === 'AbortError') throw err;
+        lastError = err;
+        if (!err.canFallback || !hasFallback) throw err;
+        if (err.skipSameProvider) {
+          const prov = entry.provider;
+          while (chainIdx < chain.length && chain[chainIdx].provider === prov) {
+            chainIdx += 1;
+          }
+        } else {
+          chainIdx += 1;
+        }
+      }
+    }
+
+    if (chunkParagraphs === null) {
+      throw lastError || new Error('ไม่สามารถถอดข้อความจากภาพด้วย AI OCR ได้');
+    }
+
+    allParagraphs.push(...chunkParagraphs);
+  }
+
+  return allParagraphs;
+}
+
 export async function proofreadBatchWithGemini({
   apiKey,
   openRouterApiKey = '',

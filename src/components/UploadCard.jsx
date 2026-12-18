@@ -8,6 +8,7 @@ import {
   X,
 } from 'lucide-react';
 import { PRESETS, TONE_STYLES } from '../core/presets.js';
+import { detectInputKind } from '../core/documentIngestor.js';
 
 function formatFileSize(bytes) {
   if (!Number.isFinite(bytes)) return '';
@@ -48,13 +49,16 @@ export function UploadCard({
   };
 
   const isLocalOnly = settings.analysisMode === 'local_only';
+  const fileKind = selectedFile ? detectInputKind(selectedFile) : null;
+  const fileKindLabel =
+    fileKind === 'pdf' ? 'PDF' : fileKind === 'image' ? 'รูปภาพ (OCR)' : fileKind === 'docx' ? 'DOCX' : '';
 
   return (
     <div className="noor-card rounded-[26px] p-5 sm:p-6">
       <div
         role="button"
         tabIndex={isAnalyzing ? -1 : 0}
-        aria-label="พื้นที่อัปโหลดไฟล์ .docx ลากมาวางหรือกด Enter เพื่อเลือกไฟล์"
+        aria-label="พื้นที่อัปโหลดไฟล์ .docx, .pdf หรือรูปภาพ ลากมาวางหรือกด Enter เพื่อเลือกไฟล์"
         aria-disabled={isAnalyzing}
         onDragOver={(e) => {
           e.preventDefault();
@@ -75,8 +79,8 @@ export function UploadCard({
           name="docxFile"
           ref={fileInputRef}
           type="file"
-          aria-label="เลือกไฟล์เอกสาร Word นามสกุล .docx"
-          accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          aria-label="เลือกไฟล์เอกสาร .docx, .pdf หรือรูปภาพ"
+          accept=".docx,.pdf,.png,.jpg,.jpeg,.webp,.gif,.bmp,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/pdf,image/*"
           onChange={(e) => {
             onFileSelect(e.target.files?.[0]);
             e.target.value = '';
@@ -90,20 +94,28 @@ export function UploadCard({
 
         {selectedFile ? (
           <div className="space-y-1">
-            <p className="break-all text-sm font-bold text-[#223B2F] dark:text-[#FAF5EA]">
-              {selectedFile.name}
-            </p>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {fileKindLabel && (
+                <span className="rounded-full border border-[#DFCCA6] bg-[#FAF5EA] px-2.5 py-0.5 text-[10px] font-bold text-[#8B6725] dark:border-[#D4B372]/30 dark:bg-[#22322B] dark:text-[#E5C687]">
+                  {fileKindLabel}
+                </span>
+              )}
+              <p className="break-all text-sm font-bold text-[#223B2F] dark:text-[#FAF5EA]">
+                {selectedFile.name}
+              </p>
+            </div>
             <p className="text-xs text-[#6B766C] dark:text-[#A9B5AC]">
               ขนาด {formatFileSize(selectedFile.size)} • คลิกหรือลากไฟล์ใหม่มาวางเพื่อเปลี่ยนไฟล์
+              {fileKind && fileKind !== 'docx' ? ' • ส่งออกเป็น .docx พร้อม Track Changes ได้ทันที' : ''}
             </p>
           </div>
         ) : (
           <div className="space-y-1">
             <p className="font-serif-thai text-sm font-bold text-[#223B2F] dark:text-[#FAF5EA]">
-              ลากไฟล์ .docx มาวางที่นี่ หรือคลิกเพื่อเลือกไฟล์
+              ลากไฟล์ .docx, .pdf หรือรูปภาพ มาวางที่นี่ หรือคลิกเพื่อเลือกไฟล์
             </p>
             <p className="text-xs text-[#6B766C] dark:text-[#A9B5AC]">
-              ประมวลผลในเบราว์เซอร์ 100% คงรูปภาพ ตาราง หัวกระดาษ-ท้ายกระดาษ และฟอร์แมตเดิมครบถ้วน
+              รองรับ Word (.docx), PDF (ทั้งแบบข้อความและสแกน OCR) และรูปภาพ (.png, .jpg, .webp) — ส่งออกเป็น .docx พร้อม Track Changes
             </p>
           </div>
         )}

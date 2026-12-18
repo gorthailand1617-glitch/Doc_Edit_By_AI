@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { analyzeDocx, exportDocx } from './core/docxEngine.js';
+import { detectInputKind } from './core/documentIngestor.js';
 import { MAX_FILE_BYTES } from './core/zipEngine.js';
 import { buildDocFingerprint, clearCheckpoint, getCheckpoint } from './core/checkpointStore.js';
 import { useDarkMode } from './hooks/useDarkMode.js';
@@ -63,12 +64,12 @@ export default function App() {
 
   const handleFileSelect = (file) => {
     if (!file) return;
-    if (!file.name.toLowerCase().endsWith('.docx')) {
-      setError('กรุณาเลือกไฟล์นามสกุล .docx เท่านั้น');
+    if (detectInputKind(file) === 'unsupported') {
+      setError('กรุณาเลือกไฟล์ .docx, .pdf หรือรูปภาพ (.png, .jpg, .webp) เท่านั้น');
       return;
     }
     if (file.size > MAX_FILE_BYTES) {
-      setError('ไฟล์ .docx มีขนาดเกินขีดจำกัด 50 MB กรุณาแยกไฟล์หรือลดขนาดรูปภาพ');
+      setError('ไฟล์มีขนาดเกินขีดจำกัด 50 MB กรุณาแยกไฟล์หรือลดขนาดรูปภาพ');
       return;
     }
     setError('');
@@ -83,7 +84,7 @@ export default function App() {
 
   const handleAnalyze = async (resumeFromCheckpoint = true) => {
     if (!selectedFile) {
-      setError('กรุณาเลือกไฟล์ .docx ก่อนเริ่มการตรวจสอบ');
+      setError('กรุณาเลือกไฟล์เอกสาร (.docx, .pdf หรือรูปภาพ) ก่อนเริ่มการตรวจสอบ');
       return;
     }
     if (

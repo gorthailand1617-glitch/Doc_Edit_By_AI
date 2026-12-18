@@ -17,7 +17,7 @@ export function HeroBanner({ preset, toneStyle, analysisMode }) {
               ตัดคำไทยแม่นยำและจัดโครงสร้าง Word ขนาดใหญ่
             </h2>
             <p className="mt-1 text-xs leading-relaxed text-[#DCE5DE]">
-              อัปโหลดไฟล์ .docx ได้สูงสุด 50 MB ประมวลผลผ่าน Web Worker + fflate (ข้ามรูปภาพขนาดใหญ่) พร้อมสารบัญอัตโนมัติและส่งออก Track Changes ครบชุด
+              อัปโหลดไฟล์ .docx, .pdf หรือรูปภาพ ได้สูงสุด 50 MB ประมวลผลผ่าน Web Worker + PDF/OCR พร้อมสารบัญอัตโนมัติและส่งออก Track Changes (.docx) ครบชุด
             </p>
           </div>
         </div>

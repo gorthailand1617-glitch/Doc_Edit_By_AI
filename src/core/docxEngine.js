@@ -1,5 +1,6 @@
 import { CATEGORIES, buildModelChain, buildSystemPrompt, parseGlossary } from './presets.js';
 import { proofreadBatchWithGemini } from './gemini.js';
+import { detectInputKind, ingestDocumentAsDocx } from './documentIngestor.js';
 import { findProtectedSpans, overlapsProtectedSpan } from './thaiSegmenter.js';
 import {
   W_NS,
@@ -176,14 +177,41 @@ export async function analyzeDocx(input, options = {}) {
     }
   };
 
-  emitProgress(5, 'กำลังแตกไฟล์ .docx แบบคัดกรองเฉพาะ XML (ข้ามรูปภาพขนาดใหญ่)...');
-
   const isFileObj = typeof File !== 'undefined' && input instanceof File;
-  const fileName = options.fileName || (isFileObj ? input.name : 'document.docx');
-  const fileSize = options.fileSize || (isFileObj ? input.size : input.byteLength || 0);
+  const detectedKind = isFileObj ? detectInputKind(input) : 'docx';
+
+  let effectiveInput = input;
+  let inputKind = detectedKind === 'unsupported' ? 'docx' : detectedKind;
+  let originalFileName = options.fileName || (isFileObj ? input.name : 'document.docx');
+  let fileName = originalFileName;
+  let ocrUsed = false;
+  let pageCount = null;
+
+  if (isFileObj && (detectedKind === 'pdf' || detectedKind === 'image')) {
+    const ingested = await ingestDocumentAsDocx(input, {
+      apiKey,
+      openRouterApiKey,
+      analysisMode,
+      model,
+      onProgress,
+      signal,
+    });
+    effectiveInput = ingested.docxInput;
+    inputKind = ingested.kind;
+    fileName = ingested.fileName;
+    originalFileName = ingested.originalFileName;
+    ocrUsed = ingested.ocrUsed;
+    pageCount = ingested.pageCount;
+  }
+
+  emitProgress(10, 'กำลังแตกไฟล์ .docx แบบคัดกรองเฉพาะ XML (ข้ามรูปภาพขนาดใหญ่)...');
+
+  const isEffectiveFile = typeof File !== 'undefined' && effectiveInput instanceof File;
+  const fileSize = options.fileSize || (isFileObj ? input.size : effectiveInput.byteLength || 0);
   const lastModified = options.lastModified || (isFileObj ? input.lastModified : 0);
 
-  const arrayBuffer = input instanceof ArrayBuffer ? input : await input.arrayBuffer();
+  const arrayBuffer =
+    effectiveInput instanceof ArrayBuffer ? effectiveInput : await effectiveInput.arrayBuffer();
   const uint8 = new Uint8Array(arrayBuffer);
 
   const { xmlParts, entryStats } = await extractXmlInWorker(uint8, signal);
@@ -477,11 +505,15 @@ export async function analyzeDocx(input, options = {}) {
 
   return {
     fileName,
+    originalFileName,
+    inputKind,
+    ocrUsed,
+    pageCount,
     fileSize,
     docFingerprint,
     analysisMode,
-    sourceFile: isFileObj ? input : null,
-    arrayBuffer: isFileObj ? null : arrayBuffer,
+    sourceFile: isEffectiveFile ? effectiveInput : null,
+    arrayBuffer: isEffectiveFile ? null : arrayBuffer,
     totalParagraphs: paragraphs.length,
     totalBatches: batches.length,
     entryStats,
