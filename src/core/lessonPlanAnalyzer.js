@@ -55,7 +55,7 @@ export const PA_INDICATORS = [
 ];
 
 const OBJECTIVE_SECTION_HINT =
-  /จุดประสงค์การเรียนรู้|จุดประสงค์|KPA|KSA|ด้านความรู้\s*\(?K\)?|ด้านทักษะ|ด้านเจตคติ|ตัวชี้วัด/i;
+  /จุดประสงค์การเรียนรู้|จุดประสงค์|KPA|KSA|ด้านความรู้\s*\(?K\)?|ด้านทักษะ|ด้านเจตคติ/i;
 
 // Non-measurable verbs in behavioral objectives (KPA/KSA)
 const NON_MEASURABLE_RULES = [
@@ -66,8 +66,8 @@ const NON_MEASURABLE_RULES = [
       'เพื่อนคู่คิด (OPA): คำว่า "เข้าใจ" เป็นคำกริยาที่วัดผลโดยตรงได้ยาก แนะนำปรับเป็นคำกริยาเชิงพฤติกรรมที่วัดได้จริง เช่น "อธิบาย", "สรุป", หรือ "ยกตัวอย่าง"',
   },
   {
-    regex: /((?:นักเรียน|ผู้เรียน)\s*(?:มีความ)?)\s*เข้าใจ(?!\s*ผิด)/g,
-    replaceFn: (_, prefix) => `${prefix.trim()}สามารถอธิบาย`,
+    regex: /(นักเรียน|ผู้เรียน)\s*(?:มีความ)?\s*เข้าใจ(?!\s*ผิด)/g,
+    replaceFn: (_, subject) => `${subject}สามารถอธิบาย`,
     reason:
       'เพื่อนคู่คิด (OPA): ในจุดประสงค์ KPA ควรเปลี่ยนคำว่า "เข้าใจ" เป็นคำกริยาเชิงพฤติกรรมที่สังเกตและวัดได้ เช่น "สามารถอธิบาย", "สรุป", หรือ "เปรียบเทียบ"',
   },
@@ -148,7 +148,7 @@ export function runLessonPlanRules(paragraphs = []) {
     const looksLikeObjectiveLine =
       inObjectiveContext ||
       OBJECTIVE_SECTION_HINT.test(para.sectionPath || '') ||
-      /^\s*(?:[๑-๙\d]+\.|\(?[KPSA]\)?[:.\s]|เพื่อให้นักเรียน|หลังจากเรียน)/.test(text);
+      /^\s*(?:\(?(?:KPA|KSA|[KPSA])\)?[:.\s]|เพื่อให้นักเรียน|หลังจากเรียน)/.test(text);
 
     if (!looksLikeObjectiveLine) continue;
 
@@ -201,9 +201,7 @@ export function analyzeLessonPlanStructure(paragraphs = []) {
   const hasP = /ด้านทักษะ|ทักษะพิสัย|\bP\s*[:.)]|ทักษะ(?:กระบวนการ)?\s*\(P\)/i.test(fullText);
   const hasA = /ด้านเจตคติ|ด้านคุณลักษณะ|เจตพิสัย|\bA\s*[:.)]|เจตคติ\s*\(A\)/i.test(fullText);
 
-  const nonMeasurableCount = (
-    fullText.match(/(?:นักเรียน|ผู้เรียน)\s*(?:สามารถ)?\s*(?:เข้าใจ|รู้เรื่อง|ทราบถึง)/g) || []
-  ).length;
+  const nonMeasurableCount = runLessonPlanRules(paragraphs).length;
 
   // 2. Desirable characteristics (8) & Core competencies (5)
   const matchedCharacteristics = DESIRABLE_CHARACTERISTICS.filter((item) =>

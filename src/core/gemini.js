@@ -22,6 +22,48 @@ const RESPONSE_SCHEMA = {
 };
 
 const VALID_CATEGORIES = new Set(['spelling', 'grammar', 'register', 'idiom', 'format', 'pedagogy']);
+const REQUEST_TIMEOUT_MS = 60000;
+
+function createRequestSignal(callerSignal, timeoutMs = REQUEST_TIMEOUT_MS) {
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  const onCallerAbort = () => {
+    controller.abort();
+  };
+
+  if (callerSignal) {
+    if (callerSignal.aborted) {
+      clearTimeout(timer);
+      controller.abort();
+    } else {
+      callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+    }
+  }
+
+  return {
+    signal: controller.signal,
+    didTimeout: () => timedOut && !callerSignal?.aborted,
+    cleanup: () => {
+      clearTimeout(timer);
+      callerSignal?.removeEventListener('abort', onCallerAbort);
+    },
+  };
+}
+
+function getRetryDelayMs(response, attempt, baseDefaultMs = 1500) {
+  const retryAfterHeader = response?.headers?.get?.('Retry-After');
+  const retryAfterSec = retryAfterHeader ? Number(retryAfterHeader) : NaN;
+  const baseDelay = Number.isFinite(retryAfterSec)
+    ? Math.min(Math.max(500, retryAfterSec * 1000), 8000)
+    : baseDefaultMs * Math.pow(2, attempt);
+  const jitter = Math.floor(Math.random() * 400);
+  return baseDelay + jitter;
+}
 
 function sleep(ms, signal) {
   return new Promise((resolve, reject) => {
@@ -41,7 +83,7 @@ function sleep(ms, signal) {
   });
 }
 
-function parseJsonResponse(rawText) {
+function parseJsonArrayWithRecovery(rawText, errorCode) {
   if (!rawText || typeof rawText !== 'string') return [];
   let cleaned = rawText.trim();
   if (cleaned.startsWith('```')) {
@@ -53,11 +95,60 @@ function parseJsonResponse(rawText) {
     parsed = JSON.parse(cleaned);
   } catch {
     const startIdx = cleaned.indexOf('[');
+    if (startIdx === -1) {
+      throw new Error(errorCode);
+    }
+
     const endIdx = cleaned.lastIndexOf(']');
-    if (startIdx !== -1 && endIdx > startIdx) {
-      parsed = JSON.parse(cleaned.slice(startIdx, endIdx + 1));
-    } else {
-      throw new Error('INVALID_JSON_ARRAY');
+    if (endIdx > startIdx) {
+      try {
+        parsed = JSON.parse(cleaned.slice(startIdx, endIdx + 1));
+      } catch {
+        parsed = undefined;
+      }
+    }
+
+    if (parsed === undefined) {
+      let inString = false;
+      let escaped = false;
+      let depth = 0;
+      let lastCompleteObjEnd = -1;
+
+      for (let i = startIdx + 1; i < cleaned.length; i++) {
+        const ch = cleaned[i];
+        if (inString) {
+          if (escaped) {
+            escaped = false;
+          } else if (ch === '\\') {
+            escaped = true;
+          } else if (ch === '"') {
+            inString = false;
+          }
+          continue;
+        }
+        if (ch === '"') {
+          inString = true;
+        } else if (ch === '{' || ch === '[') {
+          depth += 1;
+        } else if (ch === '}' || ch === ']') {
+          if (ch === '}' && depth === 1) {
+            lastCompleteObjEnd = i;
+          }
+          if (depth > 0) depth -= 1;
+        }
+      }
+
+      if (lastCompleteObjEnd !== -1) {
+        try {
+          parsed = JSON.parse(`${cleaned.slice(startIdx, lastCompleteObjEnd + 1)}]`);
+        } catch {
+          parsed = undefined;
+        }
+      }
+    }
+
+    if (parsed === undefined) {
+      throw new Error(errorCode);
     }
   }
 
@@ -68,7 +159,11 @@ function parseJsonResponse(rawText) {
     }
   }
 
-  if (!Array.isArray(parsed)) return [];
+  return Array.isArray(parsed) ? parsed : [];
+}
+
+export function parseJsonResponse(rawText) {
+  const parsed = parseJsonArrayWithRecovery(rawText, 'INVALID_JSON_ARRAY');
   return parsed
     .filter(
       (item) =>
@@ -182,6 +277,7 @@ async function callSingleGeminiModel({
     };
 
     let response;
+    const reqSignal = createRequestSignal(signal);
     try {
       response = await fetch(endpoint, {
         method: 'POST',
@@ -190,98 +286,103 @@ async function callSingleGeminiModel({
           'x-goog-api-key': apiKey.trim(),
         },
         body: JSON.stringify(body),
-        signal,
+        signal: reqSignal.signal,
       });
     } catch (networkErr) {
-      if (networkErr.name === 'AbortError') throw networkErr;
+      reqSignal.cleanup();
+      if (!reqSignal.didTimeout() && (networkErr.name === 'AbortError' || signal?.aborted)) {
+        throw networkErr;
+      }
       if (attempt < maxRetries && (!failoverState || failoverState.currentIndex === chainIndex)) {
         const delayMs = 1500 * Math.pow(2, attempt) + Math.floor(Math.random() * 400);
         await sleep(delayMs, signal);
         continue;
       }
-      const err = new Error('ไม่สามารถเชื่อมต่อบริการ Gemini API ได้ กรุณาตรวจสอบเครือข่าย');
+      const err = new Error(
+        reqSignal.didTimeout()
+          ? 'การเชื่อมต่อ Gemini API หมดเวลา (60 วินาที)'
+          : 'ไม่สามารถเชื่อมต่อบริการ Gemini API ได้ กรุณาตรวจสอบเครือข่าย'
+      );
       err.canFallback = true;
-      err.fallbackReason = 'เชื่อมต่อไม่สำเร็จ';
+      err.fallbackReason = reqSignal.didTimeout() ? 'หมดเวลา (Timeout)' : 'เชื่อมต่อไม่สำเร็จ';
       throw err;
     }
-
-    if (response.status === 400 && includeThinking) {
-      includeThinking = false;
-      attempt -= 1;
-      continue;
-    }
-
-    if (response.status === 401 || response.status === 403) {
-      const err = new Error(mapGeminiHttpError(response.status));
-      err.canFallback = true;
-      err.skipSameProvider = true;
-      err.fallbackReason = 'Gemini Key ไม่มีสิทธิ์';
-      throw err;
-    }
-
-    if (response.status === 404) {
-      const err = new Error(mapGeminiHttpError(404));
-      err.canFallback = true;
-      err.fallbackReason = 'ไม่พร้อมใช้งาน (404)';
-      throw err;
-    }
-
-    if ([429, 500, 503].includes(response.status)) {
-      const errText = await response.text().catch(() => '');
-      const isHardQuotaExhausted =
-        response.status === 429 &&
-        /quota|billing|limit:\s*0|exceeded/i.test(errText) &&
-        hasFallback;
-
-      if (
-        !isHardQuotaExhausted &&
-        attempt < maxRetries &&
-        (!failoverState || failoverState.currentIndex === chainIndex)
-      ) {
-        const retryAfterHeader = response.headers.get('Retry-After');
-        const retryAfterSec = retryAfterHeader ? Number(retryAfterHeader) : NaN;
-        const baseDelay = Number.isFinite(retryAfterSec)
-          ? Math.min(retryAfterSec * 1000, 8000)
-          : 1500 * Math.pow(2, attempt);
-        const jitter = Math.floor(Math.random() * 400);
-        await sleep(baseDelay + jitter, signal);
-        continue;
-      }
-
-      const err = new Error(mapGeminiHttpError(response.status));
-      err.canFallback = true;
-      err.fallbackReason =
-        response.status === 429 ? 'โควตาเต็ม (429)' : `เซิร์ฟเวอร์ขัดข้อง (${response.status})`;
-      throw err;
-    }
-
-    if (!response.ok) {
-      const err = new Error(mapGeminiHttpError(response.status));
-      err.canFallback = response.status >= 500 || response.status === 400;
-      err.fallbackReason = `ข้อผิดพลาด (${response.status})`;
-      throw err;
-    }
-
-    const data = await response.json();
-    const parts = data?.candidates?.[0]?.content?.parts || [];
-    const textPart = parts
-      .filter((p) => typeof p.text === 'string' && !p.thought)
-      .map((p) => p.text)
-      .join('');
-
-    if (!textPart) return [];
 
     try {
-      return parseJsonResponse(textPart);
-    } catch {
-      if (attempt < maxRetries && (!failoverState || failoverState.currentIndex === chainIndex)) {
-        await sleep(1000 * Math.pow(2, attempt), signal);
+      if (response.status === 400 && includeThinking) {
+        includeThinking = false;
+        attempt -= 1;
         continue;
       }
-      const err = new Error(`โมเดล ${model} ส่งผลลัพธ์ JSON ไม่สมบูรณ์`);
-      err.canFallback = true;
-      err.fallbackReason = 'ผลลัพธ์ JSON ไม่สมบูรณ์';
-      throw err;
+
+      if (response.status === 401 || response.status === 403) {
+        const err = new Error(mapGeminiHttpError(response.status));
+        err.canFallback = true;
+        err.skipSameProvider = true;
+        err.fallbackReason = 'Gemini Key ไม่มีสิทธิ์';
+        throw err;
+      }
+
+      if (response.status === 404) {
+        const err = new Error(mapGeminiHttpError(404));
+        err.canFallback = true;
+        err.fallbackReason = 'ไม่พร้อมใช้งาน (404)';
+        throw err;
+      }
+
+      if ([429, 500, 503].includes(response.status)) {
+        const errText = await response.text().catch(() => '');
+        const isHardQuotaExhausted =
+          response.status === 429 &&
+          /quota|billing|limit:\s*0|exceeded/i.test(errText) &&
+          hasFallback;
+
+        if (
+          !isHardQuotaExhausted &&
+          attempt < maxRetries &&
+          (!failoverState || failoverState.currentIndex === chainIndex)
+        ) {
+          await sleep(getRetryDelayMs(response, attempt), signal);
+          continue;
+        }
+
+        const err = new Error(mapGeminiHttpError(response.status));
+        err.canFallback = true;
+        err.fallbackReason =
+          response.status === 429 ? 'โควตาเต็ม (429)' : `เซิร์ฟเวอร์ขัดข้อง (${response.status})`;
+        throw err;
+      }
+
+      if (!response.ok) {
+        const err = new Error(mapGeminiHttpError(response.status));
+        err.canFallback = response.status >= 500 || response.status === 400;
+        err.fallbackReason = `ข้อผิดพลาด (${response.status})`;
+        throw err;
+      }
+
+      const data = await response.json();
+      const parts = data?.candidates?.[0]?.content?.parts || [];
+      const textPart = parts
+        .filter((p) => typeof p.text === 'string' && !p.thought)
+        .map((p) => p.text)
+        .join('');
+
+      if (!textPart) return [];
+
+      try {
+        return parseJsonResponse(textPart);
+      } catch {
+        if (attempt < maxRetries && (!failoverState || failoverState.currentIndex === chainIndex)) {
+          await sleep(1000 * Math.pow(2, attempt), signal);
+          continue;
+        }
+        const err = new Error(`โมเดล ${model} ส่งผลลัพธ์ JSON ไม่สมบูรณ์`);
+        err.canFallback = true;
+        err.fallbackReason = 'ผลลัพธ์ JSON ไม่สมบูรณ์';
+        throw err;
+      }
+    } finally {
+      reqSignal.cleanup();
     }
   }
 
@@ -319,6 +420,7 @@ async function callSingleOpenRouterModel({
     }
 
     let response;
+    const reqSignal = createRequestSignal(signal);
     try {
       response = await fetch(OPENROUTER_API_URL, {
         method: 'POST',
@@ -334,70 +436,81 @@ async function callSingleOpenRouterModel({
             },
           ],
         }),
-        signal,
+        signal: reqSignal.signal,
       });
     } catch (networkErr) {
-      if (networkErr.name === 'AbortError') throw networkErr;
+      reqSignal.cleanup();
+      if (!reqSignal.didTimeout() && (networkErr.name === 'AbortError' || signal?.aborted)) {
+        throw networkErr;
+      }
       if (attempt < maxRetries && (!failoverState || failoverState.currentIndex === chainIndex)) {
         await sleep(1500 * Math.pow(2, attempt), signal);
         continue;
       }
-      const err = new Error('ไม่สามารถเชื่อมต่อบริการ OpenRouter ได้ กรุณาตรวจสอบเครือข่าย');
+      const err = new Error(
+        reqSignal.didTimeout()
+          ? 'การเชื่อมต่อ OpenRouter หมดเวลา (60 วินาที)'
+          : 'ไม่สามารถเชื่อมต่อบริการ OpenRouter ได้ กรุณาตรวจสอบเครือข่าย'
+      );
       err.canFallback = true;
-      err.fallbackReason = 'เชื่อมต่อไม่สำเร็จ';
+      err.fallbackReason = reqSignal.didTimeout() ? 'หมดเวลา (Timeout)' : 'เชื่อมต่อไม่สำเร็จ';
       throw err;
     }
-
-    if (response.status === 401 || response.status === 403) {
-      const err = new Error(mapOpenRouterHttpError(response.status));
-      err.canFallback = false;
-      throw err;
-    }
-
-    if ([402, 404, 429, 500, 502, 503].includes(response.status)) {
-      const isHardFail =
-        [402, 404].includes(response.status) || (response.status === 429 && hasFallback);
-      if (
-        !isHardFail &&
-        attempt < maxRetries &&
-        (!failoverState || failoverState.currentIndex === chainIndex)
-      ) {
-        await sleep(1500 * Math.pow(2, attempt), signal);
-        continue;
-      }
-      const reasonMap = {
-        402: 'เครดิตไม่พอ (402)',
-        404: 'ไม่พบโมเดล (404)',
-        429: 'โควตาเต็ม (429)',
-      };
-      const err = new Error(mapOpenRouterHttpError(response.status));
-      err.canFallback = true;
-      err.fallbackReason = reasonMap[response.status] || `ขัดข้อง (${response.status})`;
-      throw err;
-    }
-
-    if (!response.ok) {
-      const err = new Error(mapOpenRouterHttpError(response.status));
-      err.canFallback = true;
-      err.fallbackReason = `ข้อผิดพลาด (${response.status})`;
-      throw err;
-    }
-
-    const data = await response.json();
-    const content = data?.choices?.[0]?.message?.content || '';
-    if (!content) return [];
 
     try {
-      return parseJsonResponse(content);
-    } catch {
-      if (attempt < maxRetries && (!failoverState || failoverState.currentIndex === chainIndex)) {
-        await sleep(1000 * Math.pow(2, attempt), signal);
-        continue;
+      if (response.status === 401 || response.status === 403) {
+        const err = new Error(mapOpenRouterHttpError(response.status));
+        err.canFallback = false;
+        throw err;
       }
-      const err = new Error(`โมเดล ${model} ส่งผลลัพธ์ JSON ไม่สมบูรณ์`);
-      err.canFallback = true;
-      err.fallbackReason = 'ผลลัพธ์ JSON ไม่สมบูรณ์';
-      throw err;
+
+      if ([402, 404, 429, 500, 502, 503].includes(response.status)) {
+        const isHardFail =
+          [402, 404].includes(response.status) || (response.status === 429 && hasFallback);
+        if (
+          !isHardFail &&
+          attempt < maxRetries &&
+          (!failoverState || failoverState.currentIndex === chainIndex)
+        ) {
+          await sleep(getRetryDelayMs(response, attempt), signal);
+          continue;
+        }
+        const reasonMap = {
+          402: 'เครดิตไม่พอ (402)',
+          404: 'ไม่พบโมเดล (404)',
+          429: 'โควตาเต็ม (429)',
+        };
+        const err = new Error(mapOpenRouterHttpError(response.status));
+        err.canFallback = true;
+        err.fallbackReason = reasonMap[response.status] || `ขัดข้อง (${response.status})`;
+        throw err;
+      }
+
+      if (!response.ok) {
+        const err = new Error(mapOpenRouterHttpError(response.status));
+        err.canFallback = true;
+        err.fallbackReason = `ข้อผิดพลาด (${response.status})`;
+        throw err;
+      }
+
+      const data = await response.json();
+      const content = data?.choices?.[0]?.message?.content || '';
+      if (!content) return [];
+
+      try {
+        return parseJsonResponse(content);
+      } catch {
+        if (attempt < maxRetries && (!failoverState || failoverState.currentIndex === chainIndex)) {
+          await sleep(1000 * Math.pow(2, attempt), signal);
+          continue;
+        }
+        const err = new Error(`โมเดล ${model} ส่งผลลัพธ์ JSON ไม่สมบูรณ์`);
+        err.canFallback = true;
+        err.fallbackReason = 'ผลลัพธ์ JSON ไม่สมบูรณ์';
+        throw err;
+      }
+    } finally {
+      reqSignal.cleanup();
     }
   }
 
@@ -426,32 +539,8 @@ const OPENROUTER_VISION_MODELS = [
   'openai/gpt-4.1-mini',
 ];
 
-function parseOcrJsonResponse(rawText) {
-  if (!rawText || typeof rawText !== 'string') return [];
-  let cleaned = rawText.trim();
-  if (cleaned.startsWith('```')) {
-    cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-  }
-
-  let parsed;
-  try {
-    parsed = JSON.parse(cleaned);
-  } catch {
-    const startIdx = cleaned.indexOf('[');
-    const endIdx = cleaned.lastIndexOf(']');
-    if (startIdx !== -1 && endIdx > startIdx) {
-      parsed = JSON.parse(cleaned.slice(startIdx, endIdx + 1));
-    } else {
-      throw new Error('INVALID_OCR_JSON');
-    }
-  }
-
-  if (parsed && !Array.isArray(parsed) && typeof parsed === 'object') {
-    const firstArrayVal = Object.values(parsed).find((v) => Array.isArray(v));
-    if (firstArrayVal) parsed = firstArrayVal;
-  }
-
-  if (!Array.isArray(parsed)) return [];
+export function parseOcrJsonResponse(rawText) {
+  const parsed = parseJsonArrayWithRecovery(rawText, 'INVALID_OCR_JSON');
   return parsed
     .filter((item) => item && typeof item.text === 'string' && item.text.trim().length > 0)
     .map((item) => {
@@ -466,6 +555,7 @@ function parseOcrJsonResponse(rawText) {
 async function callGeminiVisionOcr({
   apiKey,
   model,
+  thinkingLevel,
   images,
   systemPrompt,
   userPrompt,
@@ -474,6 +564,7 @@ async function callGeminiVisionOcr({
 }) {
   const endpoint = `${GEMINI_API_BASE}/${encodeURIComponent(model)}:generateContent`;
   const maxRetries = hasFallback ? 1 : 2;
+  let includeThinking = Boolean(thinkingLevel);
 
   const userParts = [{ text: userPrompt }];
   for (const img of images) {
@@ -488,17 +579,23 @@ async function callGeminiVisionOcr({
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
 
+    const generationConfig = {
+      temperature: 0.1,
+      responseMimeType: 'application/json',
+      responseSchema: OCR_RESPONSE_SCHEMA,
+    };
+    if (includeThinking && thinkingLevel) {
+      generationConfig.thinkingConfig = { thinkingLevel };
+    }
+
     const body = {
       systemInstruction: { parts: [{ text: systemPrompt }] },
       contents: [{ role: 'user', parts: userParts }],
-      generationConfig: {
-        temperature: 0.1,
-        responseMimeType: 'application/json',
-        responseSchema: OCR_RESPONSE_SCHEMA,
-      },
+      generationConfig,
     };
 
     let response;
+    const reqSignal = createRequestSignal(signal);
     try {
       response = await fetch(endpoint, {
         method: 'POST',
@@ -507,60 +604,88 @@ async function callGeminiVisionOcr({
           'x-goog-api-key': apiKey.trim(),
         },
         body: JSON.stringify(body),
-        signal,
+        signal: reqSignal.signal,
       });
     } catch (networkErr) {
-      if (networkErr.name === 'AbortError') throw networkErr;
+      reqSignal.cleanup();
+      if (!reqSignal.didTimeout() && (networkErr.name === 'AbortError' || signal?.aborted)) {
+        throw networkErr;
+      }
       if (attempt < maxRetries) {
         await sleep(1500 * Math.pow(2, attempt), signal);
         continue;
       }
-      const err = new Error('ไม่สามารถเชื่อมต่อบริการ Gemini API สำหรับ OCR ได้');
+      const err = new Error(
+        reqSignal.didTimeout()
+          ? 'การเชื่อมต่อ Gemini API สำหรับ OCR หมดเวลา (60 วินาที)'
+          : 'ไม่สามารถเชื่อมต่อบริการ Gemini API สำหรับ OCR ได้'
+      );
       err.canFallback = true;
       throw err;
     }
 
-    if (response.status === 401 || response.status === 403) {
-      const err = new Error(mapGeminiHttpError(response.status));
-      err.canFallback = true;
-      err.skipSameProvider = true;
-      throw err;
-    }
-
-    if ([429, 500, 503].includes(response.status)) {
-      if (attempt < maxRetries) {
-        await sleep(1500 * Math.pow(2, attempt), signal);
-        continue;
-      }
-      const err = new Error(mapGeminiHttpError(response.status));
-      err.canFallback = true;
-      throw err;
-    }
-
-    if (!response.ok) {
-      const err = new Error(mapGeminiHttpError(response.status));
-      err.canFallback = response.status >= 500 || response.status === 400 || response.status === 404;
-      throw err;
-    }
-
-    const data = await response.json();
-    const parts = data?.candidates?.[0]?.content?.parts || [];
-    const textPart = parts
-      .filter((p) => typeof p.text === 'string' && !p.thought)
-      .map((p) => p.text)
-      .join('');
-
-    if (!textPart) return [];
     try {
-      return parseOcrJsonResponse(textPart);
-    } catch {
-      if (attempt < maxRetries) {
-        await sleep(1000 * Math.pow(2, attempt), signal);
+      if (response.status === 400 && includeThinking) {
+        includeThinking = false;
+        attempt -= 1;
         continue;
       }
-      const err = new Error(`โมเดล ${model} ส่งผลลัพธ์ OCR JSON ไม่สมบูรณ์`);
-      err.canFallback = true;
-      throw err;
+
+      if (response.status === 401 || response.status === 403) {
+        const err = new Error(mapGeminiHttpError(response.status));
+        err.canFallback = true;
+        err.skipSameProvider = true;
+        throw err;
+      }
+
+      if ([429, 500, 503].includes(response.status)) {
+        let rawDetail = '';
+        if (response.status === 429) {
+          rawDetail = await response.text().catch(() => '');
+          if (hasFallback && isHardQuotaExhausted(rawDetail)) {
+            const err = new Error(mapGeminiHttpError(429));
+            err.canFallback = true;
+            err.reasonCode = 'โควตาโมเดลเต็ม (429)';
+            throw err;
+          }
+        }
+        if (attempt < maxRetries) {
+          await sleep(getRetryDelayMs(response, attempt), signal);
+          continue;
+        }
+        const err = new Error(mapGeminiHttpError(response.status));
+        err.canFallback = true;
+        err.reasonCode = `HTTP ${response.status}`;
+        throw err;
+      }
+
+      if (!response.ok) {
+        const err = new Error(mapGeminiHttpError(response.status));
+        err.canFallback = response.status >= 500 || response.status === 400 || response.status === 404;
+        throw err;
+      }
+
+      const data = await response.json();
+      const parts = data?.candidates?.[0]?.content?.parts || [];
+      const textPart = parts
+        .filter((p) => typeof p.text === 'string' && !p.thought)
+        .map((p) => p.text)
+        .join('');
+
+      if (!textPart) return [];
+      try {
+        return parseOcrJsonResponse(textPart);
+      } catch {
+        if (attempt < maxRetries) {
+          await sleep(1000 * Math.pow(2, attempt), signal);
+          continue;
+        }
+        const err = new Error(`โมเดล ${model} ส่งผลลัพธ์ OCR JSON ไม่สมบูรณ์`);
+        err.canFallback = true;
+        throw err;
+      }
+    } finally {
+      reqSignal.cleanup();
     }
   }
   return [];
@@ -602,6 +727,7 @@ async function callOpenRouterVisionOcr({
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
 
     let response;
+    const reqSignal = createRequestSignal(signal);
     try {
       response = await fetch(OPENROUTER_API_URL, {
         method: 'POST',
@@ -614,61 +740,83 @@ async function callOpenRouterVisionOcr({
             { role: 'user', content: contentParts },
           ],
         }),
-        signal,
+        signal: reqSignal.signal,
       });
     } catch (networkErr) {
-      if (networkErr.name === 'AbortError') throw networkErr;
+      reqSignal.cleanup();
+      if (!reqSignal.didTimeout() && (networkErr.name === 'AbortError' || signal?.aborted)) {
+        throw networkErr;
+      }
       if (attempt < maxRetries) {
         await sleep(1500 * Math.pow(2, attempt), signal);
         continue;
       }
-      const err = new Error('ไม่สามารถเชื่อมต่อบริการ OpenRouter สำหรับ OCR ได้');
+      const err = new Error(
+        reqSignal.didTimeout()
+          ? 'การเชื่อมต่อ OpenRouter สำหรับ OCR หมดเวลา (60 วินาที)'
+          : 'ไม่สามารถเชื่อมต่อบริการ OpenRouter สำหรับ OCR ได้'
+      );
       err.canFallback = true;
       throw err;
     }
 
-    if (response.status === 401 || response.status === 403 || response.status === 402) {
-      const err = new Error(mapOpenRouterHttpError(response.status));
-      err.canFallback = true;
-      err.skipSameProvider = true;
-      throw err;
-    }
-
-    if ([429, 500, 502, 503].includes(response.status)) {
-      if (attempt < maxRetries) {
-        await sleep(1500 * Math.pow(2, attempt), signal);
-        continue;
-      }
-      const err = new Error(mapOpenRouterHttpError(response.status));
-      err.canFallback = true;
-      throw err;
-    }
-
-    if (!response.ok) {
-      const err = new Error(mapOpenRouterHttpError(response.status));
-      err.canFallback = response.status >= 500 || response.status === 400 || response.status === 404;
-      throw err;
-    }
-
-    const data = await response.json();
-    const rawContent = data?.choices?.[0]?.message?.content;
-    const textPart = Array.isArray(rawContent)
-      ? rawContent.map((p) => p?.text || '').join('')
-      : typeof rawContent === 'string'
-        ? rawContent
-        : '';
-
-    if (!textPart) return [];
     try {
-      return parseOcrJsonResponse(textPart);
-    } catch {
-      if (attempt < maxRetries) {
-        await sleep(1000 * Math.pow(2, attempt), signal);
-        continue;
+      if (response.status === 401 || response.status === 403 || response.status === 402) {
+        const err = new Error(mapOpenRouterHttpError(response.status));
+        err.canFallback = true;
+        err.skipSameProvider = true;
+        throw err;
       }
-      const err = new Error(`โมเดล ${model} บน OpenRouter ส่งผลลัพธ์ OCR ไม่สมบูรณ์`);
-      err.canFallback = true;
-      throw err;
+
+      if ([429, 500, 502, 503].includes(response.status)) {
+        let rawDetail = '';
+        if (response.status === 429) {
+          rawDetail = await response.text().catch(() => '');
+          if (hasFallback && isHardQuotaExhausted(rawDetail)) {
+            const err = new Error(mapOpenRouterHttpError(429));
+            err.canFallback = true;
+            err.reasonCode = 'โควตา OpenRouter เต็ม (429)';
+            throw err;
+          }
+        }
+        if (attempt < maxRetries) {
+          await sleep(getRetryDelayMs(response, attempt), signal);
+          continue;
+        }
+        const err = new Error(mapOpenRouterHttpError(response.status));
+        err.canFallback = true;
+        err.reasonCode = `HTTP ${response.status}`;
+        throw err;
+      }
+
+      if (!response.ok) {
+        const err = new Error(mapOpenRouterHttpError(response.status));
+        err.canFallback = response.status >= 500 || response.status === 400 || response.status === 404;
+        throw err;
+      }
+
+      const data = await response.json();
+      const rawContent = data?.choices?.[0]?.message?.content;
+      const textPart = Array.isArray(rawContent)
+        ? rawContent.map((p) => p?.text || '').join('')
+        : typeof rawContent === 'string'
+          ? rawContent
+          : '';
+
+      if (!textPart) return [];
+      try {
+        return parseOcrJsonResponse(textPart);
+      } catch {
+        if (attempt < maxRetries) {
+          await sleep(1000 * Math.pow(2, attempt), signal);
+          continue;
+        }
+        const err = new Error(`โมเดล ${model} บน OpenRouter ส่งผลลัพธ์ OCR ไม่สมบูรณ์`);
+        err.canFallback = true;
+        throw err;
+      }
+    } finally {
+      reqSignal.cleanup();
     }
   }
   return [];
@@ -684,7 +832,9 @@ export async function ocrImagesWithAi(
     apiKey = '',
     openRouterApiKey = '',
     model = 'gemini-4-hydrogen',
+    thinkingLevel = '',
     onProgress,
+    onModelSwitch,
     signal,
   } = {}
 ) {
@@ -769,6 +919,7 @@ export async function ocrImagesWithAi(
             : await callGeminiVisionOcr({
                 apiKey,
                 model: entry.model,
+                thinkingLevel,
                 images: chunk,
                 systemPrompt,
                 userPrompt,
@@ -780,14 +931,21 @@ export async function ocrImagesWithAi(
         if (err.name === 'AbortError') throw err;
         lastError = err;
         if (!err.canFallback || !hasFallback) throw err;
+        let nextIdx = chainIdx + 1;
         if (err.skipSameProvider) {
           const prov = entry.provider;
-          while (chainIdx < chain.length && chain[chainIdx].provider === prov) {
-            chainIdx += 1;
+          while (nextIdx < chain.length && chain[nextIdx].provider === prov) {
+            nextIdx += 1;
           }
-        } else {
-          chainIdx += 1;
         }
+        if (nextIdx >= chain.length) throw err;
+        const nextEntry = chain[nextIdx];
+        onModelSwitch?.({
+          fromModel: entry.model,
+          toModel: nextEntry.model,
+          reason: err.reasonCode || err.message || 'สลับโมเดลสำรองอัตโนมัติ',
+        });
+        chainIdx = nextIdx;
       }
     }
 

@@ -6,7 +6,7 @@
 const DB_NAME = 'thai_docx_proofreader_checkpoints_v1';
 const DB_VERSION = 1;
 const STORE_NAME = 'jobs';
-const MAX_CHECKPOINT_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+export const MAX_CHECKPOINT_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
 function openDb() {
   return new Promise((resolve, reject) => {
@@ -23,35 +23,73 @@ function openDb() {
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error || new Error('Failed to open IndexedDB'));
+    req.onblocked = () => reject(new Error('IndexedDB open blocked'));
   });
 }
 
-export function buildDocFingerprint({ fileName, fileSize, lastModified = 0, preset, toneStyle }) {
-  return `${fileName || 'doc'}::${fileSize || 0}::${lastModified}::${preset}::${toneStyle}`;
+function normalizeGlossaryForFingerprint(glossary) {
+  if (!glossary) return '';
+  if (typeof glossary === 'string') return glossary.trim();
+  if (Array.isArray(glossary)) {
+    return glossary
+      .map((item) =>
+        typeof item === 'string' ? item.trim() : `${item?.wrong || ''}=>${item?.right || ''}`
+      )
+      .join('|');
+  }
+  return String(glossary);
+}
+
+export function buildDocFingerprint({
+  fileName,
+  fileSize,
+  lastModified = 0,
+  preset,
+  toneStyle,
+  model = '',
+  thinkingLevel = '',
+  glossary = '',
+  enableRuleEngine = true,
+  enableConsistencyCheck = true,
+} = {}) {
+  const glossaryKey = normalizeGlossaryForFingerprint(glossary);
+  return [
+    fileName || 'doc',
+    fileSize || 0,
+    lastModified,
+    preset,
+    toneStyle,
+    model,
+    thinkingLevel,
+    glossaryKey,
+    enableRuleEngine ? '1' : '0',
+    enableConsistencyCheck ? '1' : '0',
+  ].join('::');
 }
 
 export async function getCheckpoint(docFingerprint) {
   if (!docFingerprint) return null;
   try {
     const db = await openDb();
-    return await new Promise((resolve) => {
+    const record = await new Promise((resolve) => {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const store = tx.objectStore(STORE_NAME);
       const req = store.get(docFingerprint);
       req.onsuccess = () => {
-        const record = req.result || null;
+        const res = req.result || null;
         db.close();
-        if (record && Date.now() - (record.updatedAt || 0) > MAX_CHECKPOINT_AGE_MS) {
-          resolve(null);
-          return;
-        }
-        resolve(record);
+        resolve(res);
       };
       req.onerror = () => {
         db.close();
         resolve(null);
       };
     });
+    if (record && Date.now() - (record.updatedAt || 0) > MAX_CHECKPOINT_AGE_MS) {
+      await clearCheckpoint(docFingerprint);
+      return null;
+    }
+    return record;
   } catch {
     return null;
   }
@@ -76,6 +114,10 @@ export async function saveCheckpoint(record) {
         db.close();
         resolve();
       };
+      tx.onabort = () => {
+        db.close();
+        resolve();
+      };
     });
   } catch {
     // ignore checkpoint storage errors
@@ -94,6 +136,10 @@ export async function clearCheckpoint(docFingerprint) {
         resolve();
       };
       tx.onerror = () => {
+        db.close();
+        resolve();
+      };
+      tx.onabort = () => {
         db.close();
         resolve();
       };

@@ -26,6 +26,7 @@ export default function App() {
   const [progress, setProgress] = useState({ percent: 0, message: '', detail: '' });
   const [error, setError] = useState('');
   const [exportNotice, setExportNotice] = useState('');
+  const [exportError, setExportError] = useState('');
 
   const [analysisResult, setAnalysisResult] = useState(null);
   const [suggestions, setSuggestions] = useState([]);
@@ -51,6 +52,11 @@ export default function App() {
         lastModified: selectedFile.lastModified,
         preset: settings.preset,
         toneStyle: settings.toneStyle,
+        model: settings.model,
+        thinkingLevel: settings.thinkingLevel,
+        glossary: settings.glossary,
+        enableRuleEngine: settings.enableRuleEngine,
+        enableConsistencyCheck: settings.enableConsistencyCheck,
       });
       const saved = await getCheckpoint(fp);
       if (!cancelled) {
@@ -61,7 +67,17 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [selectedFile, settings.preset, settings.toneStyle, settings.analysisMode]);
+  }, [
+    selectedFile,
+    settings.preset,
+    settings.toneStyle,
+    settings.analysisMode,
+    settings.model,
+    settings.thinkingLevel,
+    settings.glossary,
+    settings.enableRuleEngine,
+    settings.enableConsistencyCheck,
+  ]);
 
   const handleFileSelect = (file) => {
     if (!file) return;
@@ -75,12 +91,30 @@ export default function App() {
     }
     setError('');
     setExportNotice('');
+    setExportError('');
     setSelectedFile(file);
     setAnalysisResult(null);
     setSuggestions([]);
     setActiveCategory('all');
     setActiveSection('all');
     setProgress({ percent: 0, message: '', detail: '' });
+  };
+
+  const handleClearFile = () => {
+    if (isAnalyzing) return;
+    setSelectedFile(null);
+    setAnalysisResult(null);
+    setSuggestions([]);
+    setActiveCategory('all');
+    setActiveSection('all');
+    setPendingCheckpoint(null);
+    setError('');
+    setExportNotice('');
+    setExportError('');
+    setProgress({ percent: 0, message: '', detail: '' });
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
   };
 
   const handleAnalyze = async (resumeFromCheckpoint = true) => {
@@ -101,6 +135,7 @@ export default function App() {
 
     setError('');
     setExportNotice('');
+    setExportError('');
     setIsAnalyzing(true);
     setProgress({ percent: 2, message: 'กำลังเตรียมการตรวจสอบเอกสาร...', detail: '' });
 
@@ -149,6 +184,11 @@ export default function App() {
       lastModified: selectedFile.lastModified,
       preset: settings.preset,
       toneStyle: settings.toneStyle,
+      model: settings.model,
+      thinkingLevel: settings.thinkingLevel,
+      glossary: settings.glossary,
+      enableRuleEngine: settings.enableRuleEngine,
+      enableConsistencyCheck: settings.enableConsistencyCheck,
     });
     await clearCheckpoint(fp);
     setPendingCheckpoint(null);
@@ -180,6 +220,7 @@ export default function App() {
     if (!analysisResult) return;
     setError('');
     setExportNotice('');
+    setExportError('');
     setIsExporting(true);
 
     try {
@@ -204,7 +245,8 @@ export default function App() {
         })`
       );
     } catch (err) {
-      setError(err.message || 'ไม่สามารถสร้างไฟล์ .docx ได้');
+      const msg = err.message || 'ไม่สามารถสร้างไฟล์ .docx ได้';
+      setExportError(msg);
     } finally {
       setIsExporting(false);
     }
@@ -251,6 +293,7 @@ export default function App() {
               settings={settings}
               pendingCheckpoint={pendingCheckpoint}
               onFileSelect={handleFileSelect}
+              onClearFile={handleClearFile}
               onAnalyze={handleAnalyze}
               onCancelAnalyze={handleCancelAnalyze}
               onDiscardCheckpoint={handleDiscardCheckpoint}
@@ -276,6 +319,8 @@ export default function App() {
                   activeSection={activeSection}
                   onClearSection={() => setActiveSection('all')}
                   isExporting={isExporting}
+                  exportNotice={exportNotice}
+                  exportError={exportError}
                   onToggleSuggestion={toggleSuggestion}
                   onSetAllFilteredAccepted={setAllFilteredAccepted}
                   onExport={handleExport}

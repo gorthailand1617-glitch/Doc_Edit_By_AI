@@ -5,6 +5,7 @@ import { findProtectedSpans, overlapsProtectedSpan } from './thaiSegmenter.js';
 import {
   W_NS,
   XML_NS,
+  alignTabColumnsInDoc,
   analyzeDocumentStructure,
   applyStructureTransformations,
   cloneRunProperties,
@@ -323,11 +324,16 @@ export async function analyzeDocx(input, options = {}) {
   const usedModels = new Set();
   const batches = analysisMode === 'full_ai' ? buildSectionAwareBatches(paragraphs) : [];
   const docFingerprint = buildDocFingerprint({
-    fileName,
+    fileName: originalFileName,
     fileSize,
     lastModified,
     preset,
     toneStyle,
+    model,
+    thinkingLevel,
+    glossary: typeof glossary === 'string' ? glossary.trim() : '',
+    enableRuleEngine: Boolean(enableRuleEngine),
+    enableConsistencyCheck: Boolean(enableConsistencyCheck),
   });
 
   if (analysisMode === 'full_ai' && batches.length > 0) {
@@ -372,6 +378,13 @@ export async function analyzeDocx(input, options = {}) {
       );
 
       let cursor = 0;
+      let checkpointQueue = Promise.resolve();
+      const enqueueSaveCheckpoint = (record) => {
+        checkpointQueue = checkpointQueue
+          .then(() => saveCheckpoint(record))
+          .catch(() => {});
+        return checkpointQueue;
+      };
 
       async function worker() {
         while (cursor < remainingIndices.length) {
@@ -406,14 +419,14 @@ export async function analyzeDocx(input, options = {}) {
           completedBatchIndices.add(batchIndex);
           completedBatches += 1;
 
-          await saveCheckpoint({
+          await enqueueSaveCheckpoint({
             docFingerprint,
             fileName,
             totalBatches: batches.length,
             completedBatchIndices: Array.from(completedBatchIndices),
-            aiSuggestions,
+            aiSuggestions: [...aiSuggestions],
             usedModels: Array.from(usedModels),
-            fallbackEvents,
+            fallbackEvents: [...fallbackEvents],
           });
 
           const percent = 26 + (completedBatches / batches.length) * 68;
@@ -428,6 +441,7 @@ export async function analyzeDocx(input, options = {}) {
 
       const workerCount = Math.min(BATCH_CONCURRENCY, remainingIndices.length);
       await Promise.all(Array.from({ length: workerCount }, () => worker()));
+      await checkpointQueue;
     }
 
     await clearCheckpoint(docFingerprint);
@@ -439,6 +453,7 @@ export async function analyzeDocx(input, options = {}) {
   const merged = [];
   const seenKeys = new Set();
   const protectedCache = new Map();
+  const usedRangesByPara = new Map();
   let uidCounter = 1;
 
   for (const item of [...localSuggestions, ...aiSuggestions]) {
@@ -448,7 +463,8 @@ export async function analyzeDocx(input, options = {}) {
       continue;
     }
 
-    const span = resolveSuggestionSpan(para.text, item);
+    const usedRanges = usedRangesByPara.get(para.id) || [];
+    const span = resolveSuggestionSpan(para.text, item, usedRanges);
     if (!span) continue;
 
     const isNameWarning = item.source === 'name_consistency';
@@ -462,6 +478,11 @@ export async function analyzeDocx(input, options = {}) {
     const dedupKey = `${para.id}::${span.start}::${span.end}::${item.original}::${item.replacement}`;
     if (seenKeys.has(dedupKey)) continue;
     seenKeys.add(dedupKey);
+
+    if (!isNameWarning && !item.isWarningOnly) {
+      usedRanges.push([span.start, span.end]);
+      usedRangesByPara.set(para.id, usedRanges);
+    }
 
     const contextBefore =
       item.contextBefore ?? para.text.slice(Math.max(0, span.start - 24), span.start);
@@ -560,6 +581,19 @@ function splitRunAtOffset(doc, run, tNode, charOffset) {
 function normalizeMixedRuns(doc, pNode) {
   const runs = Array.from(pNode.getElementsByTagNameNS(W_NS, 'r'));
   for (const run of runs) {
+    let insideRev = false;
+    for (let p = run.parentNode; p && p !== pNode; p = p.parentNode) {
+      if (
+        p.nodeType === 1 &&
+        p.namespaceURI === W_NS &&
+        (p.localName === 'ins' || p.localName === 'del')
+      ) {
+        insideRev = true;
+        break;
+      }
+    }
+    if (insideRev) continue;
+
     const contentNodes = [];
     for (let c = run.firstChild; c; c = c.nextSibling) {
       if (c.nodeType !== 1) continue;
@@ -632,6 +666,7 @@ function appendWordComment(commentsDoc, commentId, suggestion, isoDate) {
     normalizer: 'Thai Normalizer',
     consistency: 'Consistency Audit',
     name_consistency: 'เตือนชื่อ-นามสกุล',
+    opa_rule: 'เพื่อนคู่คิด OPA',
     ai: suggestion.modelUsed || 'AI',
   };
   const sourceLabel = sourceLabels[suggestion.source] || 'AI';
@@ -751,6 +786,10 @@ export async function exportDocx(analysisResult, suggestions, options = {}) {
     const xmlDoc = parseXmlStrict(xmlParts[partPath], partPath);
     const isMainDoc = partPath === 'word/document.xml';
     let nextRevId = getMaxId(xmlDoc, ['ins', 'del']) + 1;
+
+    if (isMainDoc && structureOptions.alignTabColumns !== false) {
+      alignTabColumnsInDoc(xmlDoc, stylesMap);
+    }
 
     const pNodes = Array.from(xmlDoc.getElementsByTagNameNS(W_NS, 'p'));
     const paraMap = byPart.get(partPath);
@@ -912,10 +951,11 @@ export async function exportDocx(analysisResult, suggestions, options = {}) {
     }
 
     // Apply OOXML structural optimizations (Word wrap, keepNext, tblHeader, layout profile)
+    // alignTabColumns already ran prior to Track Changes insertion above.
     applyStructureTransformations(
       xmlDoc,
       partPath,
-      structureOptions,
+      { ...structureOptions, alignTabColumns: false },
       glossaryList,
       stylesMap,
       stylesDoc

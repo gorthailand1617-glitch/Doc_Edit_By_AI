@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { strFromU8, unzipSync } from 'fflate';
 import {
+  MAX_FILE_BYTES,
   buildDocxFromParagraphs,
   detectInputKind,
+  ingestDocumentAsDocx,
+  prepareImageForOcr,
   reconstructParagraphsFromPdfItems,
 } from '../documentIngestor.js';
 import { analyzeDocx, exportDocx } from '../docxEngine.js';
@@ -60,5 +63,35 @@ describe('documentIngestor', () => {
     expect(paragraphs).toHaveLength(2);
     expect(paragraphs[0].text).toBe('การพัฒนาระบบดิจิทัล');
     expect(paragraphs[1].text).toBe('1. หัวข้อถัดไป');
+  });
+
+  it('enforces MAX_FILE_BYTES (50 MB) for PDF and image inputs before reading arrayBuffer', async () => {
+    const oversizedPdf = new File(['x'], 'huge.pdf', { type: 'application/pdf' });
+    Object.defineProperty(oversizedPdf, 'size', { value: MAX_FILE_BYTES + 1 });
+    const pdfBufSpy = vi.spyOn(oversizedPdf, 'arrayBuffer');
+
+    await expect(
+      ingestDocumentAsDocx(oversizedPdf, { apiKey: 'test-key' })
+    ).rejects.toThrow(/50 MB/);
+    expect(pdfBufSpy).not.toHaveBeenCalled();
+
+    const oversizedImg = new File(['x'], 'huge.png', { type: 'image/png' });
+    Object.defineProperty(oversizedImg, 'size', { value: MAX_FILE_BYTES + 1 });
+    const imgBufSpy = vi.spyOn(oversizedImg, 'arrayBuffer');
+
+    await expect(
+      ingestDocumentAsDocx(oversizedImg, { apiKey: 'test-key' })
+    ).rejects.toThrow(/50 MB/);
+    expect(imgBufSpy).not.toHaveBeenCalled();
+  });
+
+  it('aborts prepareImageForOcr cleanly when signal is already aborted', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const imgFile = new File(['fake'], 'photo.png', { type: 'image/png' });
+
+    await expect(
+      prepareImageForOcr(imgFile, { signal: controller.signal })
+    ).rejects.toThrow(/Aborted/);
   });
 });

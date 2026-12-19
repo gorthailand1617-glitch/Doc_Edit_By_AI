@@ -93,4 +93,27 @@ describe('OPA Lesson Plan Analyzer', () => {
     expect(prompt).toContain('"pedagogy"');
     expect(prompt).toContain('8 ตัวชี้วัด PA');
   });
+
+  it('does not re-trigger objective context on bare ตัวชี้วัด or numbered lists outside objectives', () => {
+    const paragraphs = [
+      { id: 'p0', text: 'จุดประสงค์การเรียนรู้' },
+      { id: 'p1', text: '1. นักเรียนมีความ เข้าใจเรื่องเศษส่วน' },
+      { id: 'p2', text: '2. ผู้เรียนมีความเข้าใจเรื่องทศนิยม' },
+      { id: 'p3', text: 'การวัดและประเมินผล' },
+      { id: 'p4', text: 'ประเมินตามตัวชี้วัด ว.9/2564' },
+      { id: 'p5', text: '1. นักเรียนสามารถเข้าใจกติกาในขั้นสรุปได้' },
+      { id: 'p6', text: 'K: นักเรียนเข้าใจแนวคิดหลัก' },
+    ];
+
+    const suggestions = runLessonPlanRules(paragraphs);
+    expect(suggestions.map((s) => ({ id: s.id, replacement: s.replacement }))).toEqual([
+      { id: 'p1', replacement: 'นักเรียนสามารถอธิบาย' },
+      { id: 'p2', replacement: 'ผู้เรียนสามารถอธิบาย' },
+      { id: 'p6', replacement: 'นักเรียนสามารถอธิบาย' },
+    ]);
+    expect(suggestions.every((s) => !s.replacement.includes('มีความสามารถอธิบาย'))).toBe(true);
+
+    const audit = analyzeLessonPlanStructure(paragraphs);
+    expect(audit.kpaCoverage.nonMeasurableCount).toBe(suggestions.length);
+  });
 });

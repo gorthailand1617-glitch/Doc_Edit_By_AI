@@ -1,6 +1,18 @@
-import { Award, BookOpenCheck, CheckCircle2, CircleAlert, Compass, Sparkles } from 'lucide-react';
+import { useState } from 'react';
+import {
+  Award,
+  BookOpenCheck,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  CircleAlert,
+  Compass,
+  Sparkles,
+} from 'lucide-react';
 
 export function OpaLessonPlanPanel({ audit }) {
+  const [expanded, setExpanded] = useState(true);
+
   if (!audit) return null;
 
   const {
@@ -17,7 +29,7 @@ export function OpaLessonPlanPanel({ audit }) {
   } = audit;
 
   return (
-    <div className="noor-card overflow-hidden">
+    <div className="noor-card overflow-hidden rounded-[26px]">
       <div className="flex flex-col gap-3 border-b border-[#EDE3D0] bg-[#FAF5EA]/70 px-5 py-4 dark:border-[#D4B372]/15 dark:bg-[#1E2B25]/70 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-2.5">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#223B2F] text-[#FAF5EA] dark:bg-[#345746]">
@@ -35,15 +47,27 @@ export function OpaLessonPlanPanel({ audit }) {
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2 self-start rounded-xl border border-[#DFC99B] bg-[#FBF4E4] px-3 py-1.5 dark:border-[#D4B372]/30 dark:bg-[#2C281D] sm:self-center">
-          <Award className="h-4 w-4 text-[#8B6725] dark:text-[#F5DFA9]" />
-          <span className="text-xs font-bold text-[#6E4F16] dark:text-[#F5DFA9]">
-            ความพร้อม OPA: {readinessScore}%
-          </span>
+        <div className="flex shrink-0 items-center gap-2 self-start sm:self-center">
+          <div className="flex items-center gap-2 rounded-xl border border-[#DFC99B] bg-[#FBF4E4] px-3 py-1.5 dark:border-[#D4B372]/30 dark:bg-[#2C281D]">
+            <Award className="h-4 w-4 text-[#8B6725] dark:text-[#F5DFA9]" />
+            <span className="text-xs font-bold text-[#6E4F16] dark:text-[#F5DFA9]">
+              ความพร้อม OPA: {readinessScore}%
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            aria-expanded={expanded}
+            aria-label={expanded ? 'ย่อรายงานวิเคราะห์แผนการสอน' : 'ขยายรายงานวิเคราะห์แผนการสอน'}
+            className="noor-btn-secondary inline-flex h-8 w-8 items-center justify-center rounded-xl transition-colors"
+          >
+            {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+          </button>
         </div>
       </div>
 
-      <div className="space-y-4 p-5">
+      {expanded && (
+        <div className="space-y-4 p-5">
         {/* 4 Summary Cards */}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {/* KPA / KSA */}
@@ -173,7 +197,8 @@ export function OpaLessonPlanPanel({ audit }) {
             </ul>
           </div>
         )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

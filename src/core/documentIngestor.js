@@ -10,6 +10,8 @@ if (typeof window !== 'undefined' && pdfjsLib?.GlobalWorkerOptions) {
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp']);
 const MAX_SCANNED_PDF_PAGES = 30;
 const MAX_IMAGE_DIMENSION = 2048;
+export const MAX_FILE_BYTES = 50 * 1024 * 1024; // 50 MB
+const PDF_OCR_CHUNK_PAGES = 2;
 
 /**
  * Detect whether an uploaded File is a supported document type.
@@ -247,6 +249,44 @@ export function reconstructParagraphsFromPdfItems(items) {
   return paragraphs;
 }
 
+async function renderPdfPageToImage(pdfDoc, pageNum, pageCount, { onProgress, signal }) {
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+
+  if (typeof onProgress === 'function') {
+    onProgress({
+      percent: Math.round(3 + (pageNum / pageCount) * 4),
+      message: `กำลังแปลงหน้า PDF เป็นภาพสำหรับ AI OCR (${pageNum}/${pageCount})...`,
+      detail: `${pageNum} / ${pageCount} หน้า`,
+    });
+  }
+
+  const page = await pdfDoc.getPage(pageNum);
+  const baseViewport = page.getViewport({ scale: 1 });
+  const maxSide = Math.max(baseViewport.width, baseViewport.height) || 1000;
+  const scale = Math.min(2.0, MAX_IMAGE_DIMENSION / maxSide);
+  const viewport = page.getViewport({ scale: Math.max(1.2, scale) });
+
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(viewport.width);
+  canvas.height = Math.round(viewport.height);
+  try {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('ไม่สามารถสร้าง Canvas 2D Context สำหรับแปลงหน้า PDF ได้');
+    }
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    await page.render({ canvasContext: ctx, viewport }).promise;
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+    const base64 = dataUrl.split(',')[1] || '';
+    return { mimeType: 'image/jpeg', base64 };
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}
+
 async function renderPdfPagesToImages(pdfDoc, { onProgress, signal }) {
   const pageCount = pdfDoc.numPages;
   if (pageCount > MAX_SCANNED_PDF_PAGES) {
@@ -257,36 +297,7 @@ async function renderPdfPagesToImages(pdfDoc, { onProgress, signal }) {
 
   const pageImages = [];
   for (let pageNum = 1; pageNum <= pageCount; pageNum++) {
-    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-
-    if (typeof onProgress === 'function') {
-      onProgress({
-        percent: Math.round(3 + (pageNum / pageCount) * 4),
-        message: `กำลังแปลงหน้า PDF เป็นภาพสำหรับ AI OCR (${pageNum}/${pageCount})...`,
-        detail: `${pageNum} / ${pageCount} หน้า`,
-      });
-    }
-
-    const page = await pdfDoc.getPage(pageNum);
-    const baseViewport = page.getViewport({ scale: 1 });
-    const maxSide = Math.max(baseViewport.width, baseViewport.height) || 1000;
-    const scale = Math.min(2.0, MAX_IMAGE_DIMENSION / maxSide);
-    const viewport = page.getViewport({ scale: Math.max(1.2, scale) });
-
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.round(viewport.width);
-    canvas.height = Math.round(viewport.height);
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-    await page.render({ canvasContext: ctx, viewport }).promise;
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
-    const base64 = dataUrl.split(',')[1] || '';
-    pageImages.push({ mimeType: 'image/jpeg', base64 });
-
-    canvas.width = 0;
-    canvas.height = 0;
+    pageImages.push(await renderPdfPageToImage(pdfDoc, pageNum, pageCount, { onProgress, signal }));
   }
 
   return pageImages;
@@ -294,63 +305,139 @@ async function renderPdfPagesToImages(pdfDoc, { onProgress, signal }) {
 
 /**
  * Extract selectable text from a PDF ArrayBuffer, or render pages as images if it is scanned.
+ * When `onScannedChunk` is provided, scanned PDF pages are rendered and yielded in 2-page chunks
+ * so memory stays bounded.
  */
-export async function extractTextFromPdfBuffer(arrayBuffer, { onProgress, signal } = {}) {
+export async function extractTextFromPdfBuffer(
+  arrayBuffer,
+  { onProgress, signal, onScannedDetected, onScannedChunk } = {}
+) {
   const loadingTask = pdfjsLib.getDocument({
     data: new Uint8Array(arrayBuffer),
     useSystemFonts: true,
     isEvalSupported: false,
   });
 
-  if (signal) {
-    signal.addEventListener('abort', () => loadingTask.destroy(), { once: true });
-  }
-
-  const pdfDoc = await loadingTask.promise;
-  const pageCount = pdfDoc.numPages;
-  const allParagraphs = [];
-
-  for (let pageNum = 1; pageNum <= pageCount; pageNum++) {
-    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-    if (typeof onProgress === 'function') {
-      onProgress({
-        percent: Math.round(2 + (pageNum / pageCount) * 4),
-        message: `กำลังอ่านข้อความจากไฟล์ PDF (${pageNum}/${pageCount})...`,
-        detail: `${pageNum} / ${pageCount} หน้า`,
-      });
+  const onAbort = () => {
+    try {
+      loadingTask.destroy();
+    } catch {
+      // ignore destroy errors on abort
     }
-    const page = await pdfDoc.getPage(pageNum);
-    const content = await page.getTextContent();
-    const pageParagraphs = reconstructParagraphsFromPdfItems(content.items || []);
-    allParagraphs.push(...pageParagraphs);
+  };
+
+  if (signal) {
+    if (signal.aborted) {
+      onAbort();
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    signal.addEventListener('abort', onAbort, { once: true });
   }
 
-  const meaningfulChars = allParagraphs
-    .map((p) => (p.text.match(/[ก-๛A-Za-z0-9]/g) || []).length)
-    .reduce((a, b) => a + b, 0);
+  let pdfDoc = null;
+  try {
+    pdfDoc = await loadingTask.promise;
+    const pageCount = pdfDoc.numPages;
+    const allParagraphs = [];
 
-  if (meaningfulChars >= 20 && meaningfulChars >= pageCount * 8) {
-    return { mode: 'text', pageCount, paragraphs: allParagraphs };
+    for (let pageNum = 1; pageNum <= pageCount; pageNum++) {
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      if (typeof onProgress === 'function') {
+        onProgress({
+          percent: Math.round(2 + (pageNum / pageCount) * 4),
+          message: `กำลังอ่านข้อความจากไฟล์ PDF (${pageNum}/${pageCount})...`,
+          detail: `${pageNum} / ${pageCount} หน้า`,
+        });
+      }
+      const page = await pdfDoc.getPage(pageNum);
+      const content = await page.getTextContent();
+      const pageParagraphs = reconstructParagraphsFromPdfItems(content.items || []);
+      allParagraphs.push(...pageParagraphs);
+    }
+
+    const meaningfulChars = allParagraphs
+      .map((p) => (p.text.match(/[ก-๛A-Za-z0-9]/g) || []).length)
+      .reduce((a, b) => a + b, 0);
+
+    if (meaningfulChars >= 20 && meaningfulChars >= pageCount * 8) {
+      return { mode: 'text', pageCount, paragraphs: allParagraphs };
+    }
+
+    if (pageCount > MAX_SCANNED_PDF_PAGES) {
+      throw new Error(
+        `ไฟล์ PDF แบบสแกนมี ${pageCount} หน้า (รองรับสูงสุด ${MAX_SCANNED_PDF_PAGES} หน้าต่อครั้ง) กรุณาแบ่งไฟล์ย่อยก่อนนำเข้า`
+      );
+    }
+
+    if (typeof onScannedDetected === 'function') {
+      await onScannedDetected(pageCount);
+    }
+
+    if (typeof onScannedChunk === 'function') {
+      for (let startPage = 1; startPage <= pageCount; startPage += PDF_OCR_CHUNK_PAGES) {
+        const endPage = Math.min(startPage + PDF_OCR_CHUNK_PAGES - 1, pageCount);
+        const chunkImages = [];
+        for (let pageNum = startPage; pageNum <= endPage; pageNum++) {
+          chunkImages.push(
+            await renderPdfPageToImage(pdfDoc, pageNum, pageCount, { onProgress, signal })
+          );
+        }
+        await onScannedChunk(chunkImages, { startPage, endPage, pageCount });
+      }
+      return { mode: 'scanned', pageCount, pageImages: [], streamed: true };
+    }
+
+    const pageImages = await renderPdfPagesToImages(pdfDoc, { onProgress, signal });
+    return { mode: 'scanned', pageCount, pageImages };
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+    await pdfDoc?.destroy();
   }
-
-  const pageImages = await renderPdfPagesToImages(pdfDoc, { onProgress, signal });
-  return { mode: 'scanned', pageCount, pageImages };
 }
 
 /**
  * Read an image File and resize if needed so it fits cleanly within OCR limits.
  * @param {File} file
+ * @param {{ signal?: AbortSignal } | AbortSignal} [options]
  * @returns {Promise<{ mimeType: string, base64: string }>}
  */
-export async function prepareImageForOcr(file) {
+export async function prepareImageForOcr(file, options = {}) {
+  const signal =
+    typeof AbortSignal !== 'undefined' && options instanceof AbortSignal
+      ? options
+      : options?.signal;
+
+  if (signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
+
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise((resolve, reject) => {
       const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('ไม่สามารถอ่านไฟล์รูปภาพนี้ได้'));
+      const onAbort = () => {
+        el.onload = null;
+        el.onerror = null;
+        el.src = '';
+        reject(new DOMException('Aborted', 'AbortError'));
+      };
+      if (signal) {
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+      el.onload = () => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve(el);
+      };
+      el.onerror = () => {
+        signal?.removeEventListener('abort', onAbort);
+        reject(new Error('ไม่สามารถอ่านไฟล์รูปภาพนี้ได้'));
+      };
       el.src = url;
     });
+
+    if (signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
 
     const maxSide = Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height) || 1;
     const ratio = maxSide > MAX_IMAGE_DIMENSION ? MAX_IMAGE_DIMENSION / maxSide : 1;
@@ -360,16 +447,22 @@ export async function prepareImageForOcr(file) {
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(0, 0, width, height);
-    ctx.drawImage(img, 0, 0, width, height);
+    try {
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        throw new Error('ไม่สามารถสร้าง Canvas 2D Context สำหรับเตรียมรูปภาพได้');
+      }
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, width, height);
+      ctx.drawImage(img, 0, 0, width, height);
 
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
-    const base64 = dataUrl.split(',')[1] || '';
-    canvas.width = 0;
-    canvas.height = 0;
-    return { mimeType: 'image/jpeg', base64 };
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+      const base64 = dataUrl.split(',')[1] || '';
+      return { mimeType: 'image/jpeg', base64 };
+    } finally {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -407,8 +500,40 @@ export async function ingestDocumentAsDocx(file, options = {}) {
   const hasAiKey = Boolean((apiKey && apiKey.trim()) || (openRouterApiKey && openRouterApiKey.trim()));
 
   if (kind === 'pdf') {
+    if (typeof file?.size === 'number' && file.size > MAX_FILE_BYTES) {
+      throw new Error('ไฟล์ PDF มีขนาดใหญ่เกิน 50 MB กรุณาแบ่งหรือบีบอัดไฟล์ก่อนนำเข้า');
+    }
+
     const buffer = await file.arrayBuffer();
-    const extracted = await extractTextFromPdfBuffer(buffer, { onProgress, signal });
+    const ocrParagraphs = [];
+    const extracted = await extractTextFromPdfBuffer(buffer, {
+      onProgress,
+      signal,
+      onScannedDetected: () => {
+        if (analysisMode === 'local_only' || !hasAiKey) {
+          throw new Error(
+            'ไฟล์ PDF นี้เป็นเอกสารสแกน/รูปภาพ (ไม่มีข้อความที่คัดลอกได้) กรุณากรอก Gemini หรือ OpenRouter API Key และใช้โหมด AI เพื่อถอดข้อความ (OCR)'
+          );
+        }
+      },
+      onScannedChunk: async (chunkImages, { startPage, endPage, pageCount }) => {
+        if (typeof onProgress === 'function') {
+          const pageLabel = startPage === endPage ? `หน้า ${startPage}` : `หน้า ${startPage}–${endPage}`;
+          onProgress({
+            percent: Math.round(5 + ((startPage - 1) / pageCount) * 10),
+            message: `กำลังถอดข้อความด้วย AI OCR (${pageLabel} / ${pageCount})...`,
+            detail: `${chunkImages.length} ภาพ`,
+          });
+        }
+        const chunkParagraphs = await ocrImagesWithAi(chunkImages, {
+          apiKey,
+          openRouterApiKey,
+          model,
+          signal,
+        });
+        ocrParagraphs.push(...chunkParagraphs);
+      },
+    });
 
     if (extracted.mode === 'text') {
       const docxBuffer = buildDocxFromParagraphs(extracted.paragraphs);
@@ -421,20 +546,6 @@ export async function ingestDocumentAsDocx(file, options = {}) {
         pageCount: extracted.pageCount,
       };
     }
-
-    if (analysisMode === 'local_only' || !hasAiKey) {
-      throw new Error(
-        'ไฟล์ PDF นี้เป็นเอกสารสแกน/รูปภาพ (ไม่มีข้อความที่คัดลอกได้) กรุณากรอก Gemini หรือ OpenRouter API Key และใช้โหมด AI เพื่อถอดข้อความ (OCR)'
-      );
-    }
-
-    const ocrParagraphs = await ocrImagesWithAi(extracted.pageImages, {
-      apiKey,
-      openRouterApiKey,
-      model,
-      onProgress,
-      signal,
-    });
 
     if (ocrParagraphs.length === 0) {
       throw new Error('ไม่พบข้อความที่อ่านได้จากไฟล์ PDF สแกนนี้');
@@ -452,6 +563,10 @@ export async function ingestDocumentAsDocx(file, options = {}) {
   }
 
   // kind === 'image'
+  if (typeof file?.size === 'number' && file.size > MAX_FILE_BYTES) {
+    throw new Error('ไฟล์รูปภาพมีขนาดใหญ่เกิน 50 MB กรุณาบีบอัดไฟล์ก่อนนำเข้า');
+  }
+
   if (analysisMode === 'local_only' || !hasAiKey) {
     throw new Error(
       'การตรวจเอกสารจากรูปภาพ (OCR) ต้องใช้ Gemini API Key หรือ OpenRouter API Key (กรุณาเปลี่ยนจากโหมด Offline เป็นโหมด AI)'
@@ -466,7 +581,7 @@ export async function ingestDocumentAsDocx(file, options = {}) {
     });
   }
 
-  const imagePayload = await prepareImageForOcr(file);
+  const imagePayload = await prepareImageForOcr(file, { signal });
   const ocrParagraphs = await ocrImagesWithAi([imagePayload], {
     apiKey,
     openRouterApiKey,

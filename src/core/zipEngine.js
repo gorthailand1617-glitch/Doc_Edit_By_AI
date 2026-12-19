@@ -41,6 +41,15 @@ export function assertValidDocxBuffer(uint8) {
   }
 }
 
+function normalizeXmlPartPath(path) {
+  if (typeof path !== 'string') return '';
+  const normalized = path.replace(/\\/g, '/');
+  if (/^\[Content_Types\]\.xml$/i.test(normalized)) {
+    return '[Content_Types].xml';
+  }
+  return normalized.toLowerCase();
+}
+
 export function isTargetXmlPath(path) {
   if (typeof path !== 'string') return false;
   return TARGET_XML_PATTERNS.some((re) => re.test(path));
@@ -116,8 +125,9 @@ export function extractDocxXmlParts(uint8) {
       throw new Error(`ขนาดข้อมูลหลังแตกไฟล์ ${path} เกินขีดจำกัดที่ปลอดภัย`);
     }
     const xmlStr = strFromU8(bytes);
-    assertSafeXmlString(xmlStr, path);
-    xmlParts[path] = xmlStr;
+    const normalizedPath = normalizeXmlPartPath(path);
+    assertSafeXmlString(xmlStr, normalizedPath);
+    xmlParts[normalizedPath] = xmlStr;
   }
 
   if (!xmlParts['word/document.xml']) {
@@ -181,15 +191,26 @@ export function repackDocxWithUpdatedXml(originalUint8, updatedXmlParts) {
     }
   }
 
+  const normalizedUpdates = new Map();
+  for (const [rawPath, xmlStr] of Object.entries(updatedXmlParts || {})) {
+    assertSafeXmlString(xmlStr, rawPath);
+    if (!isSafeZipEntryPath(rawPath)) continue;
+    normalizedUpdates.set(normalizeXmlPartPath(rawPath), { path: rawPath, xmlStr });
+  }
+
   const zipInput = Object.create(null);
+  const matchedUpdateKeys = new Set();
 
   for (const [path, bytes] of Object.entries(originalEntries)) {
     if (!isSafeZipEntryPath(path)) continue;
     // Skip directory entries (0-byte trailing slash)
     if (path.endsWith('/') && bytes.byteLength === 0) continue;
 
-    if (Object.prototype.hasOwnProperty.call(updatedXmlParts, path)) {
-      zipInput[path] = [strToU8(updatedXmlParts[path]), { level: 6 }];
+    const normPath = normalizeXmlPartPath(path);
+    if (normalizedUpdates.has(normPath)) {
+      const { xmlStr } = normalizedUpdates.get(normPath);
+      matchedUpdateKeys.add(normPath);
+      zipInput[path] = [strToU8(xmlStr), { level: 6 }];
     } else if (ALREADY_COMPRESSED_EXT_REGEX.test(path)) {
       zipInput[path] = [bytes, { level: 0 }];
     } else {
@@ -197,9 +218,8 @@ export function repackDocxWithUpdatedXml(originalUint8, updatedXmlParts) {
     }
   }
 
-  for (const [path, xmlStr] of Object.entries(updatedXmlParts)) {
-    if (!isSafeZipEntryPath(path)) continue;
-    if (!Object.prototype.hasOwnProperty.call(zipInput, path)) {
+  for (const [normPath, { path, xmlStr }] of normalizedUpdates.entries()) {
+    if (!matchedUpdateKeys.has(normPath)) {
       zipInput[path] = [strToU8(xmlStr), { level: 6 }];
     }
   }

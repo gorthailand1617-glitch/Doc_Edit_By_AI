@@ -522,7 +522,33 @@ function ensureHeadingStylesInStylesDoc(stylesDoc) {
   }
 }
 
+function isProtectedOrDeletedRun(runNode) {
+  for (let p = runNode.parentNode; p; p = p.parentNode) {
+    if (
+      p.nodeType === 1 &&
+      p.namespaceURI === W_NS &&
+      (p.localName === 'del' || p.localName === 'fldSimple')
+    ) {
+      return true;
+    }
+    if (p.nodeType === 1 && p.namespaceURI === W_NS && p.localName === 'p') {
+      break;
+    }
+  }
+  for (let c = runNode.firstChild; c; c = c.nextSibling) {
+    if (
+      c.nodeType === 1 &&
+      c.namespaceURI === W_NS &&
+      (c.localName === 'fldChar' || c.localName === 'instrText' || c.localName === 'delText')
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function setRunThaiLang(doc, runNode) {
+  if (isProtectedOrDeletedRun(runNode)) return;
   const rPr = getOrCreateDirectChildW(doc, runNode, 'rPr', true);
   let langEl = getDirectChildW(rPr, 'lang');
   if (!langEl) {
@@ -535,6 +561,7 @@ function setRunThaiLang(doc, runNode) {
 }
 
 function setRunFontAndSize(doc, runNode, fontName, halfPt) {
+  if (isProtectedOrDeletedRun(runNode)) return;
   const rPr = getOrCreateDirectChildW(doc, runNode, 'rPr', true);
   let rFonts = getDirectChildW(rPr, 'rFonts');
   if (!rFonts) {
@@ -545,10 +572,12 @@ function setRunFontAndSize(doc, runNode, fontName, halfPt) {
   rFonts.setAttributeNS(W_NS, 'w:hAnsi', fontName);
   rFonts.setAttributeNS(W_NS, 'w:cs', fontName);
 
-  const szEl = getOrCreateDirectChildW(doc, rPr, 'sz', false);
-  szEl.setAttributeNS(W_NS, 'w:val', String(halfPt));
-  const szCsEl = getOrCreateDirectChildW(doc, rPr, 'szCs', false);
-  szCsEl.setAttributeNS(W_NS, 'w:val', String(halfPt));
+  if (Number.isFinite(halfPt) && halfPt > 0) {
+    const szEl = getOrCreateDirectChildW(doc, rPr, 'sz', false);
+    szEl.setAttributeNS(W_NS, 'w:val', String(halfPt));
+    const szCsEl = getOrCreateDirectChildW(doc, rPr, 'szCs', false);
+    szCsEl.setAttributeNS(W_NS, 'w:val', String(halfPt));
+  }
 }
 
 // ============================================================================
@@ -1204,6 +1233,7 @@ export function applyStructureTransformations(
     if ((fixThaiWordWrap || fixJustifyGaps) && hasThai) {
       const runs = Array.from(pNode.getElementsByTagNameNS(W_NS, 'r'));
       for (const r of runs) {
+        if (isProtectedOrDeletedRun(r)) continue;
         if (!getDirectChildW(r, 't') || getDirectChildW(r, 'tab') || getDirectChildW(r, 'br')) {
           continue;
         }
@@ -1278,8 +1308,9 @@ export function applyStructureTransformations(
     if (isMainDoc && layoutProfile !== 'none') {
       const runs = Array.from(pNode.getElementsByTagNameNS(W_NS, 'r'));
       for (const r of runs) {
+        if (isProtectedOrDeletedRun(r)) continue;
         if (getDirectChildW(r, 't')) {
-          setRunFontAndSize(xmlDoc, r, 'TH Sarabun New', 32);
+          setRunFontAndSize(xmlDoc, r, 'TH Sarabun New', info.level > 0 ? null : 32);
         }
       }
 

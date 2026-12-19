@@ -4,17 +4,22 @@ import { analyzeLessonPlanStructure, runLessonPlanRules } from './lessonPlanAnal
 
 let sharedWorker = null;
 let workerFailed = false;
+let workerInitialized = false;
 let nextReqId = 1;
 const pendingRequests = new Map();
 
-const WORKER_HANDSHAKE_TIMEOUT_MS = 10000;
+export const WORKER_HANDSHAKE_TIMEOUT_MS = 10000;
+export const WORKER_EXECUTION_TIMEOUT_MS = 120000;
 
 function canUseWebWorker() {
   return !workerFailed && typeof Worker === 'function' && typeof window !== 'undefined';
 }
 
-function failAllPendingWithRecoverable(reason) {
-  workerFailed = true;
+function failAllPendingWithRecoverable(reason, { permanent = false } = {}) {
+  if (permanent) {
+    workerFailed = true;
+  }
+  workerInitialized = false;
   for (const [id, entry] of pendingRequests.entries()) {
     clearTimeout(entry.timer);
     pendingRequests.delete(id);
@@ -32,6 +37,7 @@ function getOrCreateWorker() {
     type: 'module',
   });
   sharedWorker.onmessage = (event) => {
+    workerInitialized = true;
     const { id, ok, result, error } = event.data || {};
     const entry = pendingRequests.get(id);
     if (!entry) return;
@@ -44,10 +50,10 @@ function getOrCreateWorker() {
     }
   };
   sharedWorker.onerror = () => {
-    failAllPendingWithRecoverable('WORKER_TRANSPORT_FAILED');
+    failAllPendingWithRecoverable('WORKER_TRANSPORT_FAILED', { permanent: true });
   };
   sharedWorker.onmessageerror = () => {
-    failAllPendingWithRecoverable('WORKER_MESSAGE_FAILED');
+    failAllPendingWithRecoverable('WORKER_MESSAGE_FAILED', { permanent: true });
   };
   return sharedWorker;
 }
@@ -60,11 +66,14 @@ function callWorker(type, payload, transferables = [], signal = null) {
     }
 
     const id = nextReqId++;
+    const timeoutMs = workerInitialized
+      ? WORKER_EXECUTION_TIMEOUT_MS
+      : WORKER_HANDSHAKE_TIMEOUT_MS;
     const timer = setTimeout(() => {
       if (pendingRequests.has(id)) {
-        failAllPendingWithRecoverable('WORKER_TIMEOUT');
+        failAllPendingWithRecoverable('WORKER_TIMEOUT', { permanent: false });
       }
-    }, WORKER_HANDSHAKE_TIMEOUT_MS);
+    }, timeoutMs);
 
     const onAbort = () => {
       clearTimeout(timer);

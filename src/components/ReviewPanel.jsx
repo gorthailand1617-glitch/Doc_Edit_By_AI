@@ -1,6 +1,7 @@
 import { useMemo, useRef } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
+  AlertCircle,
   ArrowRight,
   Check,
   CheckCircle2,
@@ -70,6 +71,8 @@ export function ReviewPanel({
   activeSection,
   onClearSection,
   isExporting,
+  exportNotice,
+  exportError,
   onToggleSuggestion,
   onSetAllFilteredAccepted,
   onExport,
@@ -154,19 +157,42 @@ export function ReviewPanel({
           </div>
         </div>
 
-        <button
-          type="button"
-          disabled={isExporting}
-          onClick={onExport}
-          className="noor-btn-gold inline-flex items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-bold transition-all disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          {isExporting ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <Download className="h-4 w-4" />
+        <div className="flex flex-col items-stretch gap-2 sm:items-end">
+          <button
+            type="button"
+            disabled={isExporting}
+            onClick={onExport}
+            className="noor-btn-gold inline-flex items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-bold transition-all disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {isExporting ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Download className="h-4 w-4" />
+            )}
+            สร้างและดาวน์โหลดไฟล์ .docx
+          </button>
+
+          {exportError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-[#EBCBC2] bg-[#FBF0EC] px-3 py-2 text-xs text-[#8C372B] dark:border-rose-900/70 dark:bg-rose-950/50 dark:text-rose-200 sm:max-w-sm"
+            >
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#B44A3B] dark:text-rose-400" />
+              <p className="leading-snug">{exportError}</p>
+            </div>
           )}
-          สร้างและดาวน์โหลดไฟล์ .docx
-        </button>
+
+          {exportNotice && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex items-start gap-2 rounded-xl border border-[#C6DDD0] bg-[#EDF5F0] px-3 py-2 text-xs text-[#234E3A] dark:border-emerald-900/70 dark:bg-emerald-950/50 dark:text-emerald-200 sm:max-w-sm"
+            >
+              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#345746] dark:text-emerald-400" />
+              <p className="leading-snug">{exportNotice}</p>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Fallback Switch Notice */}
@@ -195,6 +221,7 @@ export function ReviewPanel({
             <Filter className="mr-1 h-3.5 w-3.5 text-[#7A6A4F] dark:text-[#C9B99B]" />
             <button
               type="button"
+              aria-pressed={activeCategory === 'all'}
               onClick={() => onSelectCategory('all')}
               className={`rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors ${
                 activeCategory === 'all'
@@ -211,6 +238,7 @@ export function ReviewPanel({
               <button
                 key={cat.key}
                 type="button"
+                aria-pressed={activeCategory === cat.key}
                 onClick={() => onSelectCategory(cat.key)}
                 className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors ${
                   activeCategory === cat.key
@@ -302,6 +330,8 @@ export function ReviewPanel({
                     <div
                       role="button"
                       tabIndex={0}
+                      aria-pressed={item.accepted}
+                      aria-label={`${item.accepted ? 'เลือกใช้' : 'ข้าม'}: ${cat.label} ย่อหน้า #${item.paragraphIndex + 1} ${formatDiffDisplay(item.original)} เป็น ${formatDiffDisplay(item.replacement)}`}
                       onClick={() => onToggleSuggestion(item.uid)}
                       onKeyDown={(e) => handleCardKeyDown(e, item.uid)}
                       className={`cursor-pointer border-b border-[#EDE3D0] p-4 transition-colors focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[#345746] dark:border-[#D4B372]/15 sm:p-5 ${

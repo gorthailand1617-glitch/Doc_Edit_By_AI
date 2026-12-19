@@ -54,4 +54,43 @@ describe('zipEngine (fflate + security guards)', () => {
     expect(strFromU8(unzipped['word/document.xml'])).toContain('ทดสอบใหม่');
     expect(Array.from(unzipped['word/media/image1.png'])).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
   });
+
+  it('normalizes case-insensitive XML entry lookup in extract and repack', () => {
+    const upperDocx = zipSync({
+      '[content_types].xml': strToU8(
+        '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"></Types>'
+      ),
+      'WORD/DOCUMENT.XML': strToU8(
+        '<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>ตัวพิมพ์ใหญ่</w:t></w:r></w:p></w:body></w:document>'
+      ),
+      'Word/Styles.xml': strToU8('<?xml version="1.0" encoding="UTF-8"?><w:styles/>'),
+    });
+
+    const { xmlParts } = extractDocxXmlParts(upperDocx);
+    expect(xmlParts['word/document.xml']).toContain('ตัวพิมพ์ใหญ่');
+    expect(xmlParts['word/styles.xml']).toContain('w:styles');
+    expect(xmlParts['[Content_Types].xml']).toContain('Types');
+
+    const repacked = repackDocxWithUpdatedXml(upperDocx, {
+      'word/document.xml':
+        '<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>อัปเดตแล้ว</w:t></w:r></w:p></w:body></w:document>',
+    });
+    const { xmlParts: repackedParts } = extractDocxXmlParts(repacked);
+    expect(repackedParts['word/document.xml']).toContain('อัปเดตแล้ว');
+  });
+
+  it('validates every updatedXmlParts entry with assertSafeXmlString on repack', () => {
+    const docx = makeSampleDocxBytes();
+    expect(() =>
+      repackDocxWithUpdatedXml(docx, {
+        'word/document.xml': '<?xml version="1.0"?><!DOCTYPE evil><w:document/>',
+      })
+    ).toThrow(/DOCTYPE/);
+
+    expect(() =>
+      repackDocxWithUpdatedXml(docx, {
+        'word/comments.xml': '',
+      })
+    ).toThrow();
+  });
 });

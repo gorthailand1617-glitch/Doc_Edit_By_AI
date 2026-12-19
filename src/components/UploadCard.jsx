@@ -29,6 +29,7 @@ export function UploadCard({
   settings,
   pendingCheckpoint,
   onFileSelect,
+  onClearFile,
   onAnalyze,
   onCancelAnalyze,
   onDiscardCheckpoint,
@@ -182,6 +183,17 @@ export function UploadCard({
         </div>
 
         <div className="flex items-center gap-2">
+          {selectedFile && !isAnalyzing && (
+            <button
+              type="button"
+              onClick={onClearFile}
+              aria-label="ล้างไฟล์ที่เลือก"
+              className="noor-btn-secondary inline-flex items-center gap-1.5 rounded-full px-4 py-2.5 text-sm font-semibold transition-all"
+            >
+              <X className="h-4 w-4" />
+              ล้างไฟล์
+            </button>
+          )}
           {isAnalyzing ? (
             <button
               type="button"
@@ -224,7 +236,14 @@ export function UploadCard({
               {progress.percent}%
             </span>
           </div>
-          <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#EAE0CE] dark:bg-[#17221D]">
+          <div
+            role="progressbar"
+            aria-valuenow={progress.percent}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-label={progress.message || 'ความคืบหน้าการตรวจสอบเอกสาร'}
+            className="h-2.5 w-full overflow-hidden rounded-full bg-[#EAE0CE] dark:bg-[#17221D]"
+          >
             <div
               className="h-full rounded-full bg-gradient-to-r from-[#345746] via-[#4C7560] to-[#CFA861] transition-all duration-300"
               style={{ width: `${progress.percent}%` }}

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  ArrowUp,
   BookOpen,
   Check,
   CheckCircle2,
@@ -70,6 +71,7 @@ export function SettingsSidebar({
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
+              aria-pressed={isFullAi}
               onClick={() => onUpdateSetting('analysisMode', 'full_ai')}
               className={`rounded-full border px-3 py-2 text-center text-xs font-semibold transition-all ${
                 isFullAi ? 'noor-btn-primary border-transparent' : 'noor-btn-secondary'
@@ -79,6 +81,7 @@ export function SettingsSidebar({
             </button>
             <button
               type="button"
+              aria-pressed={!isFullAi}
               onClick={() => onUpdateSetting('analysisMode', 'local_only')}
               className={`rounded-full border px-3 py-2 text-center text-xs font-semibold transition-all ${
                 !isFullAi ? 'noor-btn-primary border-transparent' : 'noor-btn-secondary'
@@ -95,7 +98,8 @@ export function SettingsSidebar({
         </div>
 
         {/* API Keys Form (wrapped in <form> for password accessibility & zero DOM warnings) */}
-        <form onSubmit={(e) => e.preventDefault()} className="space-y-4">
+        {isFullAi && (
+          <form onSubmit={(e) => e.preventDefault()} className="space-y-4">
           {/* Gemini API Key */}
           <div>
             <div className="mb-1.5 flex items-center justify-between gap-2">
@@ -298,6 +302,7 @@ export function SettingsSidebar({
             ค่าเริ่มต้นเก็บ Key เฉพาะในหน่วยความจำ (RAM) ไม่บันทึกลง localStorage และส่งตรงถึงผู้ให้บริการ AI เท่านั้น
           </p>
         </form>
+        )}
 
         {/* Document Preset */}
         <div role="group" aria-labelledby="group-preset">
@@ -315,6 +320,7 @@ export function SettingsSidebar({
                 <button
                   key={preset.key}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => onUpdateSetting('preset', preset.key)}
                   className={`rounded-2xl border p-3 text-left transition-all ${
                     active
@@ -357,6 +363,7 @@ export function SettingsSidebar({
                 <button
                   key={tone.key}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => onUpdateSetting('toneStyle', tone.key)}
                   className={`rounded-full border px-2 py-2 text-center text-xs font-semibold transition-all ${
                     active ? 'noor-btn-primary border-transparent' : 'noor-btn-secondary'
@@ -384,6 +391,7 @@ export function SettingsSidebar({
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
+              aria-pressed={settings.mode === 'trackChanges'}
               onClick={() => onUpdateSetting('mode', 'trackChanges')}
               className={`rounded-full border px-3 py-2 text-center text-xs font-semibold transition-all ${
                 settings.mode === 'trackChanges'
@@ -395,6 +403,7 @@ export function SettingsSidebar({
             </button>
             <button
               type="button"
+              aria-pressed={settings.mode === 'highlight'}
               onClick={() => onUpdateSetting('mode', 'highlight')}
               className={`rounded-full border px-3 py-2 text-center text-xs font-semibold transition-all ${
                 settings.mode === 'highlight'
@@ -484,7 +493,12 @@ export function SettingsSidebar({
               </span>
             </label>
 
-            <label htmlFor="opt-strip-thai-spaces" className="flex cursor-pointer items-start gap-2 pl-5">
+            <label
+              htmlFor="opt-strip-thai-spaces"
+              className={`flex items-start gap-2 pl-5 ${
+                !structOpts.fixJustifyGaps ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'
+              }`}
+            >
               <input
                 id="opt-strip-thai-spaces"
                 name="stripThaiInnerSpaces"
@@ -748,6 +762,17 @@ export function SettingsSidebar({
             placeholder="ระบุคำเฉพาะ ชื่อโครงการ หรือศัพท์เฉพาะ (คั่นด้วยจุลภาคหรือขึ้นบรรทัดใหม่)"
             className="noor-input w-full rounded-xl px-3 py-2 text-xs"
           />
+        </div>
+
+        <div className="border-t border-[#EDE3D0] pt-3 dark:border-[#D4B372]/15 lg:hidden">
+          <button
+            type="button"
+            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+            className="noor-btn-secondary inline-flex w-full items-center justify-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold"
+          >
+            <ArrowUp className="h-3.5 w-3.5" />
+            กลับด้านบน
+          </button>
         </div>
       </div>
     </aside>

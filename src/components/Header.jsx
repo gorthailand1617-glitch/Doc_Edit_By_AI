@@ -41,7 +41,8 @@ export function Header({ darkMode, onToggleDarkMode, onJumpToSettings }) {
             onClick={onToggleDarkMode}
             className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#E2D4BA] bg-[#FAF5EA] text-[#2F5241] shadow-sm transition-all hover:bg-[#F2E9D6] dark:border-[#D4B372]/25 dark:bg-[#22322B] dark:text-[#E8C988] dark:hover:bg-[#2A3E35]"
             title={darkMode ? 'เปลี่ยนเป็นโหมดสว่าง' : 'เปลี่ยนเป็นโหมดมืด'}
-            aria-label="Toggle Dark Mode"
+            aria-label={darkMode ? 'เปลี่ยนเป็นโหมดสว่าง' : 'เปลี่ยนเป็นโหมดมืด'}
+            aria-pressed={darkMode}
           >
             {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </button>
