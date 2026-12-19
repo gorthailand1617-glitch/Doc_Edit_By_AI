@@ -180,6 +180,13 @@ export const GEMINI_FALLBACK_MODELS = [
   'gemini-3.5-flash-lite',
 ];
 
+export const OPENROUTER_FREE_MODELS = [
+  { id: 'openrouter/free', label: 'OpenRouter Free Auto (ฟรี 100%)' },
+  { id: 'qwen/qwen3-235b-a22b:free', label: 'Qwen 3 235B (ฟรี — ภาษาไทยดี)' },
+  { id: 'meta-llama/llama-3.3-70b-instruct:free', label: 'Llama 3.3 70B (ฟรี)' },
+  { id: 'deepseek/deepseek-chat-v3-0324:free', label: 'DeepSeek V3 (ฟรี)' },
+];
+
 export const OPENROUTER_FALLBACK_MODELS = [
   { id: 'scb10x/typhoon-v2.5-30b-a3b-instruct', label: 'Typhoon 2.5 (SCB 10X — ภาษาไทย)' },
   { id: 'anthropic/claude-sonnet-4', label: 'Claude Sonnet 4' },
@@ -189,14 +196,14 @@ export const OPENROUTER_FALLBACK_MODELS = [
 
 /**
  * Build an ordered, deduplicated failover chain across Gemini (v4 -> v3.x)
- * and optional OpenRouter cross-provider Thai models.
+ * and optional OpenRouter free / cross-provider Thai models.
  * @param {string} primaryModel
- * @param {{ hasGeminiKey?: boolean, hasOpenRouterKey?: boolean }} [options]
+ * @param {{ hasGeminiKey?: boolean, hasOpenRouterKey?: boolean, preferFreeOpenRouter?: boolean }} [options]
  * @returns {Array<{ provider: 'gemini' | 'openrouter', model: string }>}
  */
 export function buildModelChain(
   primaryModel,
-  { hasGeminiKey = true, hasOpenRouterKey = false } = {}
+  { hasGeminiKey = true, hasOpenRouterKey = false, preferFreeOpenRouter = true } = {}
 ) {
   const chain = [];
   const seen = new Set();
@@ -212,7 +219,10 @@ export function buildModelChain(
   }
 
   if (hasOpenRouterKey) {
-    for (const item of OPENROUTER_FALLBACK_MODELS) {
+    const orList = preferFreeOpenRouter
+      ? [...OPENROUTER_FREE_MODELS, ...OPENROUTER_FALLBACK_MODELS]
+      : OPENROUTER_FALLBACK_MODELS;
+    for (const item of orList) {
       const key = `openrouter:${item.id}`;
       if (!seen.has(key)) {
         seen.add(key);

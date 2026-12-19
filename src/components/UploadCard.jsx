@@ -172,12 +172,20 @@ export function UploadCard({
             การตรวจ:{' '}
             <strong className="text-[#254134] dark:text-[#FAF5EA]">
               {isLocalOnly
-                ? 'Offline (ในเครื่อง)'
-                : settings.apiKey.trim()
-                  ? settings.model
-                  : settings.openRouterApiKey.trim()
-                    ? 'OpenRouter'
-                    : settings.model}
+                ? 'ฟรี Offline (ในเครื่อง)'
+                : settings.analysisMode === 'token_saver'
+                  ? `ประหยัดโทเคน (${
+                      settings.apiKey.trim()
+                        ? settings.model
+                        : settings.openRouterApiKey.trim()
+                          ? 'OpenRouter Free/Fallback'
+                          : settings.model
+                    })`
+                  : settings.apiKey.trim()
+                    ? settings.model
+                    : settings.openRouterApiKey.trim()
+                      ? 'OpenRouter'
+                      : settings.model}
             </strong>
           </span>
         </div>

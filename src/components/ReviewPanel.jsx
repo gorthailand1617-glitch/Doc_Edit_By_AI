@@ -154,6 +154,19 @@ export function ReviewPanel({
                 {acceptedCount}
               </div>
             </div>
+            {analysisResult.tokenSavingStats &&
+              (analysisResult.tokenSavingStats.dedupedSaved > 0 ||
+                analysisResult.tokenSavingStats.skippedBoilerplate > 0) && (
+                <div className="rounded-2xl border border-[#D4E3DC] bg-[#F2F7F4] px-3 py-2 dark:border-emerald-900/40 dark:bg-[#182721]">
+                  <div className="text-[10px] font-medium text-[#345746] dark:text-emerald-300">
+                    ประหยัดโทเคน AI
+                  </div>
+                  <div className="text-sm font-bold text-[#223B2F] dark:text-emerald-100">
+                    ตัดซ้ำ {analysisResult.tokenSavingStats.dedupedSaved} • ส่ง{' '}
+                    {analysisResult.tokenSavingStats.uniqueSentToAi}
+                  </div>
+                </div>
+              )}
           </div>
         </div>
 

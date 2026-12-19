@@ -29,7 +29,11 @@ export function HeroBanner({ preset, toneStyle, analysisMode }) {
             {(TONE_STYLES[toneStyle] || TONE_STYLES.human).shortLabel}
           </span>
           <span className="rounded-full border border-[#E5C687]/35 bg-[#1B3126]/85 px-3 py-1 text-[11px] font-semibold text-[#DCE5DE]">
-            {analysisMode === 'local_only' ? 'Offline' : 'AI + Local'}
+            {analysisMode === 'local_only'
+              ? 'ฟรี Offline'
+              : analysisMode === 'token_saver'
+                ? 'ประหยัดโทเคน'
+                : 'AI ละเอียด'}
           </span>
         </div>
       </div>

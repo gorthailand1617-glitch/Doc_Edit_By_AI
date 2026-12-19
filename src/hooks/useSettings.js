@@ -19,7 +19,8 @@ const VALID_THINKING = new Set(THINKING_LEVELS.map((t) => t.id));
 const VALID_LAYOUTS = new Set(Object.keys(LAYOUT_PROFILES));
 
 const DEFAULT_PREFS = {
-  analysisMode: 'full_ai', // 'full_ai' | 'local_only'
+  analysisMode: 'token_saver', // 'token_saver' | 'full_ai' | 'local_only'
+  preferFreeOpenRouter: true,
   preset: 'official',
   toneStyle: 'human',
   mode: 'trackChanges',
@@ -43,7 +44,14 @@ function sanitizePrefs(rawObj) {
       : {};
 
   return {
-    analysisMode: rawObj.analysisMode === 'local_only' ? 'local_only' : 'full_ai',
+    analysisMode:
+      rawObj.analysisMode === 'local_only' ||
+      rawObj.analysisMode === 'full_ai' ||
+      rawObj.analysisMode === 'token_saver'
+        ? rawObj.analysisMode
+        : DEFAULT_PREFS.analysisMode,
+    preferFreeOpenRouter:
+      typeof rawObj.preferFreeOpenRouter === 'boolean' ? rawObj.preferFreeOpenRouter : true,
     preset: typeof rawObj.preset === 'string' && VALID_PRESETS.has(rawObj.preset) ? rawObj.preset : DEFAULT_PREFS.preset,
     toneStyle: typeof rawObj.toneStyle === 'string' && VALID_TONES.has(rawObj.toneStyle) ? rawObj.toneStyle : DEFAULT_PREFS.toneStyle,
     mode: rawObj.mode === 'highlight' ? 'highlight' : 'trackChanges',

@@ -40,8 +40,8 @@ const COMMENTS_CONTENT_TYPE =
 const AUTHOR_NAME = 'Thai Docx Proofreader Pro';
 const AUTHOR_INITIALS = 'AI';
 
-const MAX_PARAGRAPHS_PER_BATCH = 15;
-const MAX_CHARS_PER_BATCH = 6000;
+const MAX_PARAGRAPHS_PER_BATCH = 35;
+const MAX_CHARS_PER_BATCH = 14000;
 const BATCH_CONCURRENCY = 3;
 
 function yieldToEventLoop() {
@@ -63,6 +63,68 @@ function shouldSendParagraphToAi(text) {
   // Skip pure numbers, dates/codes, or punctuation-only lines to save 30-60% AI tokens
   if (/^[\d\s.,:/\-–—()%฿$€£+*#=_]+$/.test(trimmed)) return false;
   return /[ก-๛A-Za-z]/.test(trimmed);
+}
+
+const TOKEN_SAVER_IMPORTANT_SHORT_RE =
+  /จุดประสงค์|ตัวชี้วัด|เข้าใจ|รู้เรื่อง|ทราบถึง|Rubric|รูบริก|KPA|KSA|PA\s*[๑-๘1-8]/i;
+
+/**
+ * Filter and deduplicate paragraphs before batching for AI.
+ * In `token_saver` mode, short repetitive table labels/headers are skipped unless they carry
+ * pedagogical/objective keywords, and exact duplicate texts across pages (common in 100+ page
+ * lesson plans) are sent only once and fanned out back to all matching paragraph IDs.
+ */
+export function prepareParagraphsForAi(paragraphs, analysisMode = 'full_ai') {
+  const duplicateMap = new Map();
+  const seenTextToPrimaryId = new Map();
+  const uniqueParagraphs = [];
+  let aiCandidates = 0;
+  let skippedBoilerplate = 0;
+  let dedupedSaved = 0;
+
+  for (const para of paragraphs) {
+    if (!shouldSendParagraphToAi(para.text)) {
+      skippedBoilerplate += 1;
+      continue;
+    }
+
+    const trimmed = para.text.trim();
+    if (
+      analysisMode === 'token_saver' &&
+      trimmed.length < 24 &&
+      !TOKEN_SAVER_IMPORTANT_SHORT_RE.test(trimmed)
+    ) {
+      skippedBoilerplate += 1;
+      continue;
+    }
+
+    aiCandidates += 1;
+    const dedupKey = trimmed;
+    const existingPrimaryId = seenTextToPrimaryId.get(dedupKey);
+    if (existingPrimaryId) {
+      dedupedSaved += 1;
+      if (!duplicateMap.has(existingPrimaryId)) {
+        duplicateMap.set(existingPrimaryId, []);
+      }
+      duplicateMap.get(existingPrimaryId).push(para.id);
+      continue;
+    }
+
+    seenTextToPrimaryId.set(dedupKey, para.id);
+    uniqueParagraphs.push(para);
+  }
+
+  return {
+    uniqueParagraphs,
+    duplicateMap,
+    stats: {
+      totalParagraphs: paragraphs.length,
+      aiCandidates,
+      uniqueSentToAi: uniqueParagraphs.length,
+      dedupedSaved,
+      skippedBoilerplate,
+    },
+  };
 }
 
 /**
@@ -159,7 +221,8 @@ export async function analyzeDocx(input, options = {}) {
   const {
     apiKey = '',
     openRouterApiKey = '',
-    analysisMode = 'full_ai', // 'full_ai' | 'local_only'
+    analysisMode = 'token_saver', // 'token_saver' | 'full_ai' | 'local_only'
+    preferFreeOpenRouter = true,
     preset = 'official',
     toneStyle = 'human',
     model = 'gemini-4-neon',
@@ -322,21 +385,38 @@ export async function analyzeDocx(input, options = {}) {
   let aiSuggestions = [];
   const fallbackEvents = [];
   const usedModels = new Set();
-  const batches = analysisMode === 'full_ai' ? buildSectionAwareBatches(paragraphs) : [];
+  const usesAi = analysisMode !== 'local_only';
+  const effectiveThinkingLevel = analysisMode === 'token_saver' ? 'low' : thinkingLevel;
+  const preparedAi = usesAi
+    ? prepareParagraphsForAi(paragraphs, analysisMode)
+    : {
+        uniqueParagraphs: [],
+        duplicateMap: new Map(),
+        stats: {
+          totalParagraphs: paragraphs.length,
+          aiCandidates: 0,
+          uniqueSentToAi: 0,
+          dedupedSaved: 0,
+          skippedBoilerplate: paragraphs.length,
+        },
+      };
+  const batches = usesAi ? buildSectionAwareBatches(preparedAi.uniqueParagraphs) : [];
   const docFingerprint = buildDocFingerprint({
     fileName: originalFileName,
     fileSize,
     lastModified,
     preset,
     toneStyle,
+    analysisMode,
+    preferFreeOpenRouter,
     model,
-    thinkingLevel,
+    thinkingLevel: effectiveThinkingLevel,
     glossary: typeof glossary === 'string' ? glossary.trim() : '',
     enableRuleEngine: Boolean(enableRuleEngine),
     enableConsistencyCheck: Boolean(enableConsistencyCheck),
   });
 
-  if (analysisMode === 'full_ai' && batches.length > 0) {
+  if (usesAi && batches.length > 0) {
     const hasGeminiKey = Boolean(apiKey && apiKey.trim());
     const hasOpenRouterKey = Boolean(openRouterApiKey && openRouterApiKey.trim());
     if (!hasGeminiKey && !hasOpenRouterKey) {
@@ -358,7 +438,7 @@ export async function analyzeDocx(input, options = {}) {
 
     const systemPrompt = buildSystemPrompt(preset, glossaryList, toneStyle);
     const failoverState = {
-      chain: buildModelChain(model, { hasGeminiKey, hasOpenRouterKey }),
+      chain: buildModelChain(model, { hasGeminiKey, hasOpenRouterKey, preferFreeOpenRouter }),
       currentIndex: 0,
     };
 
@@ -398,7 +478,7 @@ export async function analyzeDocx(input, options = {}) {
             apiKey,
             openRouterApiKey,
             model,
-            thinkingLevel,
+            thinkingLevel: effectiveThinkingLevel,
             systemPrompt,
             paragraphs: batch,
             failoverState,
@@ -456,7 +536,19 @@ export async function analyzeDocx(input, options = {}) {
   const usedRangesByPara = new Map();
   let uidCounter = 1;
 
-  for (const item of [...localSuggestions, ...aiSuggestions]) {
+  // Fan out AI suggestions from unique paragraphs back to any identical duplicate paragraphs
+  const expandedAiSuggestions = [];
+  for (const item of aiSuggestions) {
+    expandedAiSuggestions.push(item);
+    const dupIds = preparedAi.duplicateMap.get(item.id);
+    if (dupIds && dupIds.length > 0) {
+      for (const dupId of dupIds) {
+        expandedAiSuggestions.push({ ...item, id: dupId });
+      }
+    }
+  }
+
+  for (const item of [...localSuggestions, ...expandedAiSuggestions]) {
     const para = paraMap.get(item.id);
     if (!para) continue;
     if (item.original === undefined || item.original === null || item.original === item.replacement) {
@@ -541,6 +633,7 @@ export async function analyzeDocx(input, options = {}) {
     totalBatches: batches.length,
     entryStats,
     segmentationStats,
+    tokenSavingStats: preparedAi.stats,
     structureReport,
     lessonPlanAudit,
     usedModels: Array.from(usedModels),

@@ -46,6 +46,7 @@ export function SettingsSidebar({
   const glossaryCount = parseGlossary(settings.glossary).length;
   const structOpts = settings.structureOptions;
   const isFullAi = settings.analysisMode !== 'local_only';
+  const isTokenSaver = settings.analysisMode === 'token_saver';
 
   return (
     <aside ref={sectionRef} id="settings-panel" className="order-2 lg:order-1 lg:col-span-4">
@@ -68,32 +69,46 @@ export function SettingsSidebar({
             <Sparkles className="h-3.5 w-3.5 text-[#9A742E] dark:text-[#E5C687]" />
             โหมดการวิเคราะห์เอกสาร
           </p>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-3 gap-1.5">
             <button
               type="button"
-              aria-pressed={isFullAi}
-              onClick={() => onUpdateSetting('analysisMode', 'full_ai')}
-              className={`rounded-full border px-3 py-2 text-center text-xs font-semibold transition-all ${
-                isFullAi ? 'noor-btn-primary border-transparent' : 'noor-btn-secondary'
+              aria-pressed={isTokenSaver}
+              onClick={() => onUpdateSetting('analysisMode', 'token_saver')}
+              className={`rounded-full border px-2 py-2 text-center text-[11px] font-semibold transition-all ${
+                isTokenSaver ? 'noor-btn-primary border-transparent' : 'noor-btn-secondary'
               }`}
             >
-              ในเครื่อง + AI
+              ประหยัดโทเคน
+            </button>
+            <button
+              type="button"
+              aria-pressed={settings.analysisMode === 'full_ai'}
+              onClick={() => onUpdateSetting('analysisMode', 'full_ai')}
+              className={`rounded-full border px-2 py-2 text-center text-[11px] font-semibold transition-all ${
+                settings.analysisMode === 'full_ai'
+                  ? 'noor-btn-primary border-transparent'
+                  : 'noor-btn-secondary'
+              }`}
+            >
+              AI ละเอียด
             </button>
             <button
               type="button"
               aria-pressed={!isFullAi}
               onClick={() => onUpdateSetting('analysisMode', 'local_only')}
-              className={`rounded-full border px-3 py-2 text-center text-xs font-semibold transition-all ${
+              className={`rounded-full border px-2 py-2 text-center text-[11px] font-semibold transition-all ${
                 !isFullAi ? 'noor-btn-primary border-transparent' : 'noor-btn-secondary'
               }`}
             >
-              ในเครื่อง (Offline)
+              ฟรี Offline
             </button>
           </div>
           <p className="mt-1 text-[11px] leading-snug text-[#687368] dark:text-[#A9B5AC]">
-            {isFullAi
-              ? 'ตัดคำและจัดโครงสร้างในเครื่อง + ส่งตรวจสำนวน/ไวยากรณ์ผ่าน AI'
-              : 'ตัดคำไทย WTT 2.0 + Rule Engine + จัดโครงสร้าง Word โดยไม่ต้องใช้ API Key'}
+            {isTokenSaver
+              ? 'แนะนำสำหรับไฟล์ 50–130+ หน้า: ตัดย่อหน้าซ้ำอัตโนมัติ กรองหัวตารางสั้น และใช้ Thinking ต่ำ (ประหยัดโทเคน 60–80%)'
+              : settings.analysisMode === 'full_ai'
+                ? 'ตัดคำและจัดโครงสร้างในเครื่อง + ส่งตรวจทุกย่อหน้าผ่าน AI'
+                : 'ฟรี 100% ไม่ใช้ API Key: ตัดคำ WTT 2.0 + Rule Engine + วิเคราะห์แผน OPA + จัดโครงสร้าง Word'}
           </p>
         </div>
 
@@ -267,22 +282,37 @@ export function SettingsSidebar({
             )}
           </div>
 
-          {/* Ephemeral Key Storage Policy */}
-          <div className="noor-panel-subtle flex items-center justify-between gap-2 rounded-xl px-3 py-2">
+          {/* Ephemeral Key Storage Policy & Free OpenRouter Priority */}
+          <div className="noor-panel-subtle space-y-2 rounded-xl px-3 py-2">
             <label
-              htmlFor="session-remember-keys"
-              className="flex cursor-pointer items-center gap-2 text-[11px] font-medium text-[#46594E] dark:text-[#C8D3CA]"
+              htmlFor="prefer-free-openrouter"
+              className="flex cursor-pointer items-center gap-2 text-[11px] font-medium text-[#2C5846] dark:text-emerald-300"
             >
               <input
-                id="session-remember-keys"
-                name="rememberKeysInSession"
+                id="prefer-free-openrouter"
+                name="preferFreeOpenRouter"
                 type="checkbox"
-                checked={settings.rememberKeysInSession}
-                onChange={(e) => onUpdateSetting('rememberKeysInSession', e.target.checked)}
+                checked={settings.preferFreeOpenRouter !== false}
+                onChange={(e) => onUpdateSetting('preferFreeOpenRouter', e.target.checked)}
                 className="h-3.5 w-3.5 rounded border-[#C9B794] accent-[#345746]"
               />
-              <span>จำ Key ชั่วคราวในแท็บนี้ (sessionStorage)</span>
+              <span>เน้นโมเดลฟรี OpenRouter (:free) เมื่อโควตา Gemini เต็ม</span>
             </label>
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="session-remember-keys"
+                className="flex cursor-pointer items-center gap-2 text-[11px] font-medium text-[#46594E] dark:text-[#C8D3CA]"
+              >
+                <input
+                  id="session-remember-keys"
+                  name="rememberKeysInSession"
+                  type="checkbox"
+                  checked={settings.rememberKeysInSession}
+                  onChange={(e) => onUpdateSetting('rememberKeysInSession', e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-[#C9B794] accent-[#345746]"
+                />
+                <span>จำ Key ชั่วคราวในแท็บนี้ (sessionStorage)</span>
+              </label>
             {(settings.apiKey || settings.openRouterApiKey) && (
               <button
                 type="button"
@@ -297,6 +327,7 @@ export function SettingsSidebar({
                 ล้าง Key
               </button>
             )}
+            </div>
           </div>
           <p className="text-[11px] leading-snug text-[#687368] dark:text-[#A9B5AC]">
             ค่าเริ่มต้นเก็บ Key เฉพาะในหน่วยความจำ (RAM) ไม่บันทึกลง localStorage และส่งตรงถึงผู้ให้บริการ AI เท่านั้น

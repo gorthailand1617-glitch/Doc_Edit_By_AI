@@ -985,14 +985,18 @@ export async function proofreadBatchWithGemini({
     currentIndex: 0,
   };
 
+  let prevSection = '';
   const userPayload = paragraphs.map((p) => {
     const item = { id: p.id, text: p.text };
-    if (p.sectionPath) item.section = p.sectionPath;
+    if (p.sectionPath && p.sectionPath !== prevSection) {
+      item.section = p.sectionPath;
+      prevSection = p.sectionPath;
+    }
     if (p.prevContext) item.prevContext = p.prevContext;
     return item;
   });
 
-  const userPrompt = `กรุณาตรวจพิสูจน์อักษรเฉพาะข้อความในฟิลด์ "text" ของแต่ละย่อหน้าด้านล่าง (ฟิลด์ "section" และ "prevContext" ใช้เพื่อเข้าใจบริบทเท่านั้น ห้ามส่งคืน) และตอบกลับเป็น JSON Array:\n\n<document_paragraphs>\n${JSON.stringify(userPayload, null, 2)}\n</document_paragraphs>`;
+  const userPrompt = `กรุณาตรวจพิสูจน์อักษรเฉพาะข้อความในฟิลด์ "text" ของแต่ละย่อหน้าด้านล่าง (ฟิลด์ "section" และ "prevContext" ใช้เพื่อเข้าใจบริบทเท่านั้น ห้ามส่งคืน) และตอบกลับเป็น JSON Array:\n\n<document_paragraphs>\n${JSON.stringify(userPayload)}\n</document_paragraphs>`;
 
   let lastError = null;
 

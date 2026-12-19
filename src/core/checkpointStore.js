@@ -46,6 +46,8 @@ export function buildDocFingerprint({
   lastModified = 0,
   preset,
   toneStyle,
+  analysisMode = 'full_ai',
+  preferFreeOpenRouter = true,
   model = '',
   thinkingLevel = '',
   glossary = '',
@@ -53,7 +55,7 @@ export function buildDocFingerprint({
   enableConsistencyCheck = true,
 } = {}) {
   const glossaryKey = normalizeGlossaryForFingerprint(glossary);
-  return [
+  const parts = [
     fileName || 'doc',
     fileSize || 0,
     lastModified,
@@ -64,7 +66,11 @@ export function buildDocFingerprint({
     glossaryKey,
     enableRuleEngine ? '1' : '0',
     enableConsistencyCheck ? '1' : '0',
-  ].join('::');
+  ];
+  if (analysisMode !== 'full_ai' || !preferFreeOpenRouter) {
+    parts.push(`${analysisMode}:${preferFreeOpenRouter ? '1' : '0'}`);
+  }
+  return parts.join('::');
 }
 
 export async function getCheckpoint(docFingerprint) {
